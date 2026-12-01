@@ -57,6 +57,9 @@ object Nav {
 
   def goto(url: String): Unit = dom.window.location.href = url
 
+  /** 新しいタブで開く（開いた先からこのページを操作されないように noopener） */
+  def openTab(url: String): Unit = { dom.window.open(url, "_blank", "noopener"); () }
+
   def origin: String = dom.window.location.origin
 
 }

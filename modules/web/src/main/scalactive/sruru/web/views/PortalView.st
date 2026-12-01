@@ -23,7 +23,8 @@ def shown(s: State) = computed {
   s.apps.v.filter(a => q.isEmpty || a.name.toLowerCase.contains(q) || a.description.toLowerCase.contains(q))
 }
 
-def open(a: AppBriefDto): Unit = a.launchUrl.foreach(Nav.goto)
+// 新しいタブで開く（ポータルは残しておく）. クリックの中で開くので、ポップアップとして止められない
+def open(a: AppBriefDto): Unit = a.launchUrl.foreach(Nav.openTab)
 def key(a: AppBriefDto, e: dom.Event): Unit = if (e.asInstanceOf[dom.KeyboardEvent].key == "Enter") open(a)
 def cls(s: State, a: AppBriefDto): String =
   "tile" + (if (a.launchUrl.isEmpty) " disabled" else "") + (if (s.dragging.v.contains(a.id)) " dragging" else "")
@@ -71,7 +72,7 @@ def greeting = Store.me.mapC(_.map(m => s"${m.name} さん").getOrElse(""))
       <h1 class="grow">アプリケーション</h1>
       <input v-if="s.apps.mapC(_.size > 8)" type="search" v-model="s.q" placeholder="絞り込み">
     </div>
-    <p class="muted small">{{ greeting }}が使えるアプリケーションです。クリックすると開きます。ドラッグで並べ替えられます。
+    <p class="muted small">{{ greeting }}が使えるアプリケーションです。クリックすると新しいタブで開きます。ドラッグで並べ替えられます。
       <a v-if="s.apps.mapC(_.size > 1)" href="#" @click.prevent="reset(s)">名前の順に戻す</a></p>
     <div class="grid">
       <div v-for="a in shown(s)" :key="a.id" :class="cls(s, a)" role="button" tabindex="0" :title="a.description" :draggable="canDrag(s)"

@@ -85,9 +85,11 @@ object Main extends IOApp.Simple {
         http <- EmberClientBuilder.default[IO].withTimeout(
           30.seconds
         ).withMaxResponseHeaderSize(64 * 1024).build.map(HttpClientTelemetry(_))
-        // 管理者が登録したサイトのアイコンを取りに行く（内部のアドレスにはつながない. 開発用の http://localhost は DEV_MODE のときだけ）
+        // 管理者が登録したサイトのアイコンを取りに行く. 社内のアプリも登録するので、社内のネットワーク（プライベートのアドレス）にはつなぐ.
+        // 取りに行けるのは管理者だけで、受け取るのは画像だけなので、ループバック・リンクローカル（メタデータ）だけ断る
+        // （開発用の http://localhost は DEV_MODE のときだけ）
         iconHttp <- NetGuard.client(
-          NetGuard.Policy.of(cfg.api.devMode),
+          if (cfg.api.devMode) NetGuard.Policy.allowAll else NetGuard.Policy(NetGuard.Allow.Private),
           timeout = 30.seconds,
           maxResponseHeaderSize = Some(64 * 1024) // 大きなヘッダーを返すサイトもある
         ).map(HttpClientTelemetry(_))
