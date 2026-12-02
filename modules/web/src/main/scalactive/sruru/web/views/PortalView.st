@@ -23,9 +23,8 @@ def shown(s: State) = computed {
   s.apps.v.filter(a => q.isEmpty || a.name.toLowerCase.contains(q) || a.description.toLowerCase.contains(q))
 }
 
-// 新しいタブで開く（ポータルは残しておく）. クリックの中で開くので、ポップアップとして止められない
-def open(a: AppBriefDto): Unit = a.launchUrl.foreach(Nav.openTab)
-def key(a: AppBriefDto, e: dom.Event): Unit = if (e.asInstanceOf[dom.KeyboardEvent].key == "Enter") open(a)
+// タイルは起動の URL へのリンク. 新しいタブで開き（ポータルは残しておく）、右クリックのメニューやリンクのコピーも使える.
+// 起動の URL がないアプリは href を付けない（None なら属性が外れる）
 def cls(s: State, a: AppBriefDto): String =
   "tile" + (if (a.launchUrl.isEmpty) " disabled" else "") + (if (s.dragging.v.contains(a.id)) " dragging" else "")
 
@@ -72,15 +71,15 @@ def greeting = Store.me.mapC(_.map(m => s"${m.name} さん").getOrElse(""))
       <h1 class="grow">アプリケーション</h1>
       <input v-if="s.apps.mapC(_.size > 8)" type="search" v-model="s.q" placeholder="絞り込み">
     </div>
-    <p class="muted small">{{ greeting }}が使えるアプリケーションです。クリックすると新しいタブで開きます。ドラッグで並べ替えられます。
+    <p class="muted small">{{ greeting }}が使えるアプリケーションです。クリックすると新しいタブで開きます（右クリックのメニューからも開けます）。ドラッグで並べ替えられます。
       <a v-if="s.apps.mapC(_.size > 1)" href="#" @click.prevent="reset(s)">名前の順に戻す</a></p>
     <div class="grid">
-      <div v-for="a in shown(s)" :key="a.id" :class="cls(s, a)" role="button" tabindex="0" :title="a.description" :draggable="canDrag(s)"
-           @click="open(a)" @keydown="key(a, event)" @dragstart="start(s, a, event)" @dragover.prevent="over(s, a)" @drop.prevent="end(s)" @dragend="end(s)">
+      <a v-for="a in shown(s)" :key="a.id" :class="cls(s, a)" :href="a.launchUrl" target="_blank" rel="noopener" :title="a.description" :draggable="canDrag(s)"
+         @dragstart="start(s, a, event)" @dragover.prevent="over(s, a)" @drop.prevent="end(s)" @dragend="end(s)">
         <AppIcon :name="a.name" :iconUrl="a.iconUrl" :size="52" />
         <span class="nm">{{ a.name }}</span>
         <span v-if="a.description.nonEmpty" class="desc">{{ a.description }}</span>
-      </div>
+      </a>
     </div>
     <p v-if="s.loaded.v && s.apps.v.isEmpty" class="empty">使えるアプリケーションはまだありません。</p>
   </div>
@@ -92,6 +91,7 @@ def greeting = Store.me.mapC(_.map(m => s"${m.name} さん").getOrElse(""))
 .tile { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: 1.2rem .8rem 1rem; border-radius: 12px; background: var(--card);
   border: 1px solid var(--line); white-space: normal; text-align: center; transition: transform .12s, box-shadow .12s; cursor: pointer; user-select: none; }
 .tile.dragging { opacity: .4; border-style: dashed; }
+.tile, .tile:hover { color: var(--fg); text-decoration: none; }
 .tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); background: var(--card); }
 .tile.disabled { opacity: .55; cursor: default; }
 .nm { font-weight: 600; font-size: .95rem; }
