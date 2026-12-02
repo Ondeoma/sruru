@@ -241,4 +241,4 @@ header .menu a:hover { background: var(--hover); text-decoration: none; }
 }
 a.stat { color: var(--fg); }
 a.stat:hover { text-decoration: none; border-color: var(--accent); }
-.rows .rule-row input, .rows .rule-row select, .rows .map-row input { width: 100%; min-width: 0; }
+.rows .rule-row > input, .rows .rule-row > select, .rows .map-row > input { width: 100%; min-width: 0; }
