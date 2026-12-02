@@ -123,6 +123,7 @@ object Main extends IOApp.Simple {
         gate = new AuthGate(auth, apps, tokens, dir, policies, audit)
         claims = new Claims(dir, apps)
         oidc = new OidcRoutes(apps, tokens, devices, sessions, dir, keys, claims, gate, auth, audit, http, cfg.api)
+        sso = new SsoRoutes(apps, new SsoAccounts(apps, sessions, dir), policies, auth)
         device = new DeviceRoutes(apps, devices, tokens, factors, gate, auth, audit, cfg.api)
         saml = new SamlRoutes(apps, tokens, sessions, dir, keys, gate, auth, audit, cfg.api)
         loginR = new LoginRoutes(
@@ -204,7 +205,7 @@ object Main extends IOApp.Simple {
         rest = health(xa, cfg.api.nodeId) <+> loginR.routes <+>
           new MagicLinkRoutes(magic, dir, apps, auth, cfg.api).routes <+> me.routes <+> adminR.routes <+>
           domainR.routes <+>
-          oidc.routes <+> device.routes <+>
+          oidc.routes <+> sso.routes <+> device.routes <+>
           oauth.routes <+> saml.routes <+>
           resume.routes <+> scim.routes <+> RumRoutes.routes <+> new PushRoutes(pushStore, push, auth).routes
         app = rest <+> new McpRoutes(rest, auth, cfg.api).routes

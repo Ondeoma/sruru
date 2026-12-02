@@ -153,6 +153,18 @@ final case class AccountDto(userId: UUID,
                             authTime: Timestamp)
   derives ConfiguredCodec
 
+/** sbirds のサービスから見たアカウント（sub はそのクライアントに渡す値. allowed はそのアプリを使えるか）. */
+final case class SsoAccountDto(sub: String,
+                               name: String,
+                               email: Option[String],
+                               avatarUrl: Option[String],
+                               active: Boolean,
+                               allowed: Boolean)
+  derives ConfiguredCodec
+
+/** active は使用中のアカウントの sub（そのアプリを使えないとき・ログインしていないときは None）. */
+final case class SsoAccountsDto(active: Option[String], accounts: List[SsoAccountDto]) derives ConfiguredCodec
+
 // ------------------------------------------------------------------ 自分
 
 final case class TotpDto(id: UUID, name: String, createdAt: Timestamp) derives ConfiguredCodec

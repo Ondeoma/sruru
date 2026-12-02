@@ -35,6 +35,8 @@ final class OidcRoutes(protected val apps: AppStore,
                        http: Client[IO],
                        protected val cfg: ApiConfig) extends RouteSupport with OAuthEndpoint {
 
+  private val sso = new SsoAccounts(apps, sessions, dir)
+
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case GET -> Root / ".well-known" / "openid-configuration" => getWellKnownOpenidConfiguration()
     case GET -> Root / ".well-known" / "oauth-authorization-server" => getWellKnownOauthAuthorizationServer()
@@ -222,7 +224,12 @@ final class OidcRoutes(protected val apps: AppStore,
                       "response_mode" -> mode.asJson,
                       "scope" -> scopes.mkString(" ").asJson
                     ))
-                  Time.now.flatMap(now =>
+                  // login_hint がこのブラウザでログインしているアカウント（そのクライアントの sub）なら、それを使用中にする
+                  // （サービスの画面でのアカウントの切り替え・sruru の使用中のアカウントに合わせた入り直し）
+                  val switch = p.get("login_hint").filter(_.nonEmpty).traverse_(hint =>
+                    auth.browser(req).flatMap(_.traverse_(bs => sso.switchByHint(bs, c, hint)))
+                  )
+                  switch *> Time.now.flatMap(now =>
                     tokens.createRequest(app.id, "oidc", stored, AuthRequests.expires(now), h.domain)
                   ).flatMap(r => resumeHere(req, r))
                 }

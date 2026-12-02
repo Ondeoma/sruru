@@ -70,6 +70,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case MagicLinkRequestInvalid extends ErrorCode("SRURU-2040", 400, "要求が正しくありません")
   case MagicLinkMfaEnrollNeeded
     extends ErrorCode("SRURU-2041", 403, "多要素認証の登録が必要です。パスワードでログインしてから、認証アプリを登録してください")
+  case SsoClientUnknown extends ErrorCode("SRURU-2042", 404, "アプリケーションが登録されていません（client_id が違います）")
+  case SsoOriginNotAllowed extends ErrorCode("SRURU-2043", 403, "このオリジンからは確かめられません")
   case UsernameTaken extends ErrorCode("SRURU-3001", 409, "このユーザー名は使われています")
   case UserNotFound extends ErrorCode("SRURU-3002", 404, "ユーザーが見つかりません")
   case AdminSelfDemote extends ErrorCode("SRURU-3003", 400, "自分の管理者の権限を外したり、自分を無効にしたりはできません")

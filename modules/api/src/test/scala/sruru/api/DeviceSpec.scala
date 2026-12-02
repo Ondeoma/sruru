@@ -123,7 +123,12 @@ class DeviceSpec extends CatsEffectSuite {
         )
         val resume =
           new ResumeRoutes(tokens, Map("oidc" -> oidc.resume, DeviceRoutes.Protocol -> device.resume), gate)
-        (domains, domains.middleware((loginR.routes <+> oidc.routes <+> device.routes <+> resume.routes).orNotFound))
+        val sso = new SsoRoutes(apps, new SsoAccounts(apps, sessions, dir), policies, auth)
+        (
+          domains,
+          domains.middleware((loginR.routes <+> oidc.routes <+> sso.routes <+> device.routes <+>
+            resume.routes).orNotFound)
+        )
       }
 
     /** OIDC の公開クライアント（テストごとに別の client_id）. */
@@ -166,6 +171,21 @@ class DeviceSpec extends CatsEffectSuite {
         bs <- sessions.createBrowser(Crypto.sha256(t), "127.0.0.1", None, now.plusSeconds(3600), domain)
         _ <- sessions.upsertLogin(bs.id, u.id, List("pwd"), "127.0.0.1", None, now.plusSeconds(3600))
       } yield (u, RequestCookie(cfg.cookieName, t))
+
+    /** 同じブラウザに、別のアカウントでもログインする（使用中は元のアカウントのまま）. 追加したユーザーを返す. */
+    def addAccount(ck: RequestCookie, name: String): IO[User] =
+      for {
+        u <- users.create(NewUser("dev-" + UUID.randomUUID().toString.take(8), None, name)).map(_.toOption.get)
+        now <- IO.realTimeInstant
+        bs <- sessions.findBrowser(Crypto.sha256(ck.content), now).map(_.get)
+        _ <- sessions.upsertLogin(bs.id, u.id, List("pwd"), "127.0.0.1", None, now.plusSeconds(3600))
+        _ <- sessions.setActive(bs.id, bs.activeUser)
+      } yield u
+
+    def activeUser(ck: RequestCookie): IO[Option[UUID]] =
+      IO.realTimeInstant.flatMap(now => sessions.findBrowser(Crypto.sha256(ck.content), now)).map(_.flatMap(
+        _.activeUser
+      ))
 
     /** 前のポーリングから十分に時間がたったことにする. */
     def rewind: IO[Unit] =
@@ -656,5 +676,115 @@ class DeviceSpec extends CatsEffectSuite {
       _ = assert(c1.startsWith("http://127.0.0.1/callback?code="), c1)
       _ <- env.apps.delete(pc._1.id) *> env.apps.delete(cc._1.id)
     } yield ()
+  }
+
+  // ---------------------------------------------------------------- アカウントの確認（sbirds のサービスの画面から）
+
+  private def accounts(app: HttpApp[IO], c: OidcClientConfig, ck: RequestCookie, origin: String)(using
+    host: String): IO[(Response[IO], Json)] =
+    app.run(
+      Request[IO](Method.GET, Uri.unsafeFromString("/api/sso/accounts").withQueryParam("client_id", c.clientId))
+        .putHeaders("Host" -> host, "Origin" -> origin, Cookie(ck))
+    ).flatMap(r => r.as[Json].attempt.map(j => r -> j.getOrElse(Json.Null)))
+
+  withDb("アカウントの確認: 登録したオリジンにだけ、このブラウザのアカウントと使用中のアカウントを返す") { env =>
+    given String = Primary
+    for {
+      sv <- env.services
+      (_, app) = sv
+      cl <- env.client(List("authorization_code"), redirectUris = List("https://svc.example.test/auth/callback"))
+      (a, c) = cl
+      u1 <- env.user()
+      (me, ck) = u1
+      other <- env.addAccount(ck, "別 花子")
+      ok <- accounts(app, c, ck, "https://svc.example.test")
+      ng <- accounts(app, c, ck, "https://evil.example.test")
+      none <- accounts(app, c, RequestCookie(cfg.cookieName, "x"), "https://svc.example.test")
+      _ <- env.apps.delete(a.id)
+    } yield {
+      val (r, j) = ok
+      assertEquals(r.status, Status.Ok)
+      assertEquals(
+        r.headers.get(org.typelevel.ci.CIString("Access-Control-Allow-Origin")).map(_.head.value),
+        Some("https://svc.example.test")
+      )
+      assertEquals(
+        r.headers.get(org.typelevel.ci.CIString("Access-Control-Allow-Credentials")).map(_.head.value),
+        Some("true")
+      )
+      val dto = j.as[SsoAccountsDto].toOption.get
+      assertEquals(dto.active, Some(me.id.toString))
+      assertEquals(
+        dto.accounts.map(x => (x.sub, x.active, x.allowed)).toSet,
+        Set((me.id.toString, true, true), (other.id.toString, false, true))
+      )
+      // 登録していないオリジンには読ませない
+      assertEquals(ng._1.status, Status.Forbidden)
+      assertEquals(ng._1.headers.get(org.typelevel.ci.CIString("Access-Control-Allow-Origin")), None)
+      // ログインしていなければ空
+      assertEquals(none._2.as[SsoAccountsDto].toOption, Some(SsoAccountsDto(None, Nil)))
+    }
+  }
+
+  withDb("アカウントの確認: 利用を制限したアプリでは、使えないアカウントを allowed = false にし、使用中としても返さない") { env =>
+    given String = Primary
+    for {
+      sv <- env.services
+      (_, app) = sv
+      cl <- env.client(
+        List("authorization_code"),
+        restrictAccess = true,
+        redirectUris = List("https://svc.example.test/cb")
+      )
+      (a, c) = cl
+      u1 <- env.user()
+      (_, ck) = u1
+      res <- accounts(app, c, ck, "https://svc.example.test")
+      _ <- env.apps.delete(a.id)
+    } yield {
+      val dto = res._2.as[SsoAccountsDto].toOption.get
+      assertEquals(dto.active, None)
+      assertEquals(dto.accounts.map(_.allowed), List(false))
+    }
+  }
+
+  withDb("認可の login_hint: このブラウザでログインしているアカウントの sub なら、それを使用中にしてコードを出す") { env =>
+    given String = Primary
+    val ru = "https://svc.example.test/auth/callback"
+    def authorize(app: HttpApp[IO], c: OidcClientConfig, ck: RequestCookie, hint: String) =
+      follow(
+        app,
+        Uri.unsafeFromString("/oauth2/authorize").withQueryParams(Map(
+          "client_id" -> c.clientId,
+          "response_type" -> "code",
+          "scope" -> "openid",
+          "state" -> "st",
+          "redirect_uri" -> ru,
+          "login_hint" -> hint,
+          "code_challenge" -> Crypto.pkceS256(Crypto.randomToken()),
+          "code_challenge_method" -> "S256"
+        )).renderString,
+        ck
+      )
+    for {
+      sv <- env.services
+      (_, app) = sv
+      cl <- env.client(List("authorization_code"), redirectUris = List(ru))
+      (a, c) = cl
+      u1 <- env.user()
+      (me, ck) = u1
+      other <- env.addAccount(ck, "別 花子")
+      // ログインしていないアカウントの sub は無視する（使用中のまま）
+      l0 <- authorize(app, c, ck, UUID.randomUUID().toString)
+      a0 <- env.activeUser(ck)
+      l1 <- authorize(app, c, ck, other.id.toString)
+      a1 <- env.activeUser(ck)
+      _ <- env.apps.delete(a.id)
+    } yield {
+      assert(l0.startsWith(ru + "?code="), l0)
+      assertEquals(a0, Some(me.id))
+      assert(l1.startsWith(ru + "?code="), l1)
+      assertEquals(a1, Some(other.id))
+    }
   }
 }

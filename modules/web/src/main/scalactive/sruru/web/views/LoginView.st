@@ -48,7 +48,9 @@ def set(s: State, f: FlowDto): Unit = {
   if (f.stage == "done") f.redirect.foreach(Nav.goto)
   else {
     if (f.stage == "mfa" && !f.mfaMethods.contains(s.method.v)) s.method := f.mfaMethods.headOption.getOrElse("totp")
-    if (s.username.v.isEmpty) f.user.map(_.username).orElse(f.request.flatMap(_.loginHint)).foreach(s.username := _)
+    // login_hint は、sbirds のサービスがアカウントの切り替えに使う sub（UUID）のことがある. ユーザー名の欄には入れない
+    val hint = f.request.flatMap(_.loginHint).filterNot(_.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+    if (s.username.v.isEmpty) f.user.map(_.username).orElse(hint).foreach(s.username := _)
     s.flow := Some(f)
   }
 }
