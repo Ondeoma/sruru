@@ -1,0 +1,11 @@
+# sweka（プレビュー・デプロイの窓口）に渡す、動かし方の記述. 書き方は sweka の docs/design.md の 2 章
+main: sruru.app.Main
+port: 9100
+health: /healthz
+static: true
+preview:
+  postgres: true
+  env:
+    # 最初の管理者は、セットアップのトークンで /setup から作る. プレビューでは決まった値にし、scripts/smoke.sh が使う
+    SETUP_TOKEN: "sbirds-preview-setup"
+    APP_SECRET: "${random}"
