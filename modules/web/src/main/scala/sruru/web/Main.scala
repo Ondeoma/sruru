@@ -14,6 +14,7 @@ object Main {
   def main(args: Array[String]): Unit = {
     ScalactiveConfig.titleTemplate = "%s | sruru"
     ScalactiveConfig.defaultTitle = Some("sruru")
+    AppNames.init("sruru")
     Theme.apply()
     // お知らせは 5 秒（エラーは 9 秒）で消す
     Toasts.duration = 5000

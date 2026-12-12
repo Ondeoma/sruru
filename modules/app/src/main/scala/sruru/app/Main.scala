@@ -234,7 +234,9 @@ object Main extends IOApp.Simple {
         limited = RateLimit.keyed(app, ErrorCode.TooManyRequests)(req =>
           auth.reqCtx(req).map(c => Option(c.ip).filter(_ != "-").map(RateLimit.keyOf))
         )(req => if (loginEntry(req)) loginLimit else Nil)
-        all = cfg.staticDir.fold(limited)(d => limited <+> Spa.routes(d, Spa.firstSegment(backendPrefixes*)))
+        all = cfg.staticDir.fold(limited)(d =>
+          limited <+> Spa.routes(d, Spa.firstSegment(backendPrefixes*), appNames = loginR.appNames)
+        )
         // 本文は 2MB まで（画像は 512KB まで. それより大きな要求で資源を使い切らないように）
         // 要求ごとに、アクセスしたホスト名からドメインを決める（ポリシー・公開 URL・セッションがそれに従う）
         httpApp <- HttpTelemetry(

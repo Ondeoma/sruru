@@ -70,6 +70,21 @@ final class LoginRoutes(login: LoginService,
     case GET -> Root / "api" / "endpoints" => getEndpoints()
   }
 
+  /** ログインしていれば使用中のアカウントのグループのポリシー、していなければこのホスト名（ドメイン）のポリシー. */
+  private def policyOf(global: PoliciesDto, active: Option[(BrowserSession, Login, User)]): IO[PoliciesDto] =
+    active.fold(IO.pure(global))(a => dir.policyFor(a._3))
+
+  /**
+   * 画面の名前（ポリシーの「表示」・グループの上書き）を、画面の配信（Spa.routes の appNames）に渡す形で返す.
+   * index.html の <title> と PWA の manifest の名前が、この名前になる（ブックマークの既定の名前にも使われる）.
+   */
+  def appNames(req: Request[IO]): IO[Map[String, String]] =
+    (policies.get, auth.activeFor(req)).flatMapN(policyOf).map(p =>
+      Option(p.branding.title).map(_.trim).filter(_.nonEmpty).fold(Map.empty[String, String])(t =>
+        Map(sbirds.auth.AppNames.SelfKey -> t)
+      )
+    )
+
   private def getClientConfig(req: Request[IO]): IO[Response[IO]] = {
     // ログインしていれば、使用中のアカウントのグループの上書き（サービス名・ロゴ・案内）を反映する
     // global は、このホスト名（ドメイン）のポリシー（ログインの前の画面にもドメインの上書きが効く）
@@ -84,7 +99,7 @@ final class LoginRoutes(login: LoginService,
       dir.users.attributeDefs
     ).flatMapN {
       (global, active, fs, rules, admins, adminEnabled, site, defs) =>
-        active.fold(IO.pure(global))(a => dir.policyFor(a._3)).flatMap { p =>
+        policyOf(global, active).flatMap { p =>
           Ok(ClientConfigDto(
             p.branding.title,
             cfg.version,

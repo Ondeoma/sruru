@@ -55,6 +55,8 @@ def mounted(s: State): Unit = {
     if (c.setupRequired && dom.window.location.pathname != "/setup") Router.go("/setup")
   }
   if (isPublic.v) s.ready := true else loadMe(s)
+  // タブの題名（とブックマークの既定の名前）を、ポリシーの「表示」・グループの上書きで決めた画面の名前にする
+  watch(Store.title, true)((_, t) => AppNames.retitle(t))
   // ログインの画面から（画面の中で）移ってきたとき
   watch(Router.href, false)((_, h) => if (!publicPath(h) && Store.me.v.isEmpty) loadMe(s))
 }
