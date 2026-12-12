@@ -219,7 +219,7 @@ object Main extends IOApp.Simple {
         _ <- loops.traverse_(_.background)
         rest = health(xa, cfg.api.nodeId) <+> loginR.routes <+>
           new MagicLinkRoutes(magic, dir, siteApps, auth, cfg.api).routes <+>
-          new DirectoryRoutes(users, apps, auth, cfg.api).routes <+>
+          new DirectoryRoutes(users, groups, apps, auth, cfg.api).routes <+>
           new AppLeaveRoutes(dir, apps, tokens, oauthStore, audit, auth, cfg.api).routes <+> me.routes <+>
           adminR.routes <+>
           domainR.routes <+>

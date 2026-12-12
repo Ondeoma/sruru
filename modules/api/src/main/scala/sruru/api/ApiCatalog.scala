@@ -33,6 +33,16 @@ object ApiCatalog {
       "/api/magic-links",
       "サービスがマジックリンクを発行する（Authorization: Basic client_id:client_secret. 許可したクライアントだけ） MagicLinkReq → MagicLinkDto"
     ),
+    Endpoint(
+      "GET",
+      "/api/directory/users?q=&limit=",
+      "サービスが、使える利用者を探す（Authorization: Basic client_id:client_secret. 機密クライアントのみ） → {users: [{sub, name, email}]}"
+    ),
+    Endpoint(
+      "POST",
+      "/api/directory/status",
+      "サービスが、利用者がいまも使えるかを照らし合わせる（Basic. 機密クライアントのみ） {subs: [..500件まで]} → {users: [{sub, status: active|revoked|unknown, reason?}]}"
+    ),
     Endpoint("GET", "/auth/cert?flow={flowId}", "クライアント証明書でログイン（ブラウザで開く）"),
     Endpoint("GET", "/auth/fed/{slug}/start?flow={flowId}", "外部の IdP でログイン（ブラウザで開く）"),
     Endpoint("GET", "/api/auth-requests/{requestId}", "認可の要求（アプリ名・スコープ） → AuthRequestDto"),

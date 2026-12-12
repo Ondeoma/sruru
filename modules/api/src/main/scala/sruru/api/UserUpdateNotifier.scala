@@ -15,13 +15,16 @@ import java.util.UUID
 import scala.concurrent.duration.*
 
 /**
- * 利用者の情報（メールアドレス・名前・属性など）が変わったことを、使っているアプリへ知らせる
- * （ログインし直さなくても、アプリの表示を新しい値にできるように）.
+ * 利用者の情報（メールアドレス・名前・属性など）が変わったこと、使えなくなったことを、使っているアプリへ知らせる
+ * （ログインし直さなくても、アプリの表示を新しい値にできるように. 使えなくなった人をアプリでも止められるように）.
  *
  * 知らせる先は OIDC のクライアントの user_update_uri. 本文は `user_update_token=<JWT>`（application/x-www-form-urlencoded）.
- * JWT は ID トークンと同じ鍵で署名し（typ は secevent+jwt）、claims に ID トークンと同じ作り方のクレーム
- * （クライアントのスコープ・クレームの対応. メールアドレスは確認済みのものだけ）を入れる. 2xx が返れば送れたことにする.
- * 送れなければ間を空けて送り直す（user_update_outbox）. 送る時に最新の値を作るので、続けて変わっても1回にまとまる.
+ * JWT は ID トークンと同じ鍵で署名する（typ は secevent+jwt）. 種類は送る時点の状態で決める（UserAccess と同じ条件）.
+ *  - 使える人（有効で、アプリを使えて、同意がある）: events に user-updated. claims に ID トークンと同じ作り方のクレーム
+ *    （クライアントのスコープ・クレームの対応. メールアドレスは確認済みのものだけ）.
+ *  - それ以外: events に user-revoked と理由（disabled・access_removed・consent_revoked・deleted）. claims は入れない.
+ *    消した人には、積んだときに控えた sub で送る.
+ * 2xx が返れば送れたことにする. 送れなければ間を空けて送り直す（user_update_outbox）. 送る時に最新の状態で作るので、続けて変わっても1回にまとまる.
  */
 final class UserUpdateNotifier(store: UserUpdateStore,
                                users: UserStore,
@@ -33,29 +36,37 @@ final class UserUpdateNotifier(store: UserUpdateStore,
                                http: Client[IO],
                                cfg: ApiConfig) {
 
+  private val access = new UserAccess(apps, dir.groups)
+
   def loop: IO[Nothing] =
     Loops.every(5.seconds, 5.seconds, ErrorCode.UserUpdateNotifyFailed)(store.process(20)(send).void)
 
-  /** 1件を送る. 利用者・アプリ・知らせる先が無くなっていれば送らない. */
+  /** 1件を送る. アプリ・知らせる先が無い（無効なアプリも）なら送らない. */
   def send(p: PendingUserUpdate): IO[OutboxResult] =
     domains.byHost(p.domain).flatMap(site =>
       // そのアプリを使ったホスト名として作る（iss・画像の URL・アプリの表示名がそのホスト名のものになる）
       Site.within(site)(
         (users.find(p.userId), apps.find(p.appId), apps.oidc(p.appId)).tupled.flatMap {
-          case (Some(u), Some(app), Some(c)) if app.enabled && !u.disabled =>
-            (
-              IO.pure(c.userUpdateUri.flatMap(Uri.fromString(_).toOption)),
-              dir.membership(u),
-              allowedScopes(u, app, c)
-            ).tupled
-              .flatMap {
-                // 渡してよいのは、いまもそのアプリを使える人の、同意した範囲の値だけ（トークンの発行と同じ条件）
-                case (Some(uri), m, Some(scopes)) => usable(app, m).ifM(
-                    post(u, m, app, c, uri, scopes, p.domain),
-                    IO.pure(OutboxResult.Skip("このアプリを使えない利用者です"))
-                  )
-                case _ => IO.pure(OutboxResult.Skip("送る先・同意がありません"))
-              }
+          case (u, Some(app), Some(c)) if app.enabled =>
+            c.userUpdateUri.flatMap(Uri.fromString(_).toOption) match {
+              case None => IO.pure(OutboxResult.Skip("送る先がありません"))
+              case Some(uri) => u match {
+                  case Some(u) => access.check(u, app, c).flatMap {
+                      // 渡してよいのは、いまもそのアプリを使える人の、同意した範囲の値だけ（トークンの発行と同じ条件）
+                      case Right((m, scopes)) =>
+                        claims.build(u, m, app, c, scopes).flatMap(values =>
+                          post(c, uri, Claims.sub(u, c), UserUpdateNotifier.updated(values), p.domain)
+                        )
+                      case Left(reason) => post(c, uri, Claims.sub(u, c), UserUpdateNotifier.revoked(reason), p.domain)
+                    }
+                  // 消した人: 積んだときに控えた sub で知らせる
+                  case None => p.sub match {
+                      case Some(sub) =>
+                        post(c, uri, sub, UserUpdateNotifier.revoked(RevokeReason.Deleted), p.domain)
+                      case None => IO.pure(OutboxResult.Skip("利用者がいません（sub の控えもありません）"))
+                    }
+                }
+            }
           case _ => IO.pure(OutboxResult.Skip("送る先がありません"))
         }
       )
@@ -67,37 +78,26 @@ final class UserUpdateNotifier(store: UserUpdateStore,
         case r => sbirds.observe.Metrics.count("sruru.user_update.sent", "result" -> r.productPrefix.toLowerCase)
       }
 
-  /** アクセスを制限したアプリなら、許したグループに入っているか. */
-  private def usable(app: Application, m: Membership): IO[Boolean] =
-    if !app.restrictAccess then IO.pure(true) else apps.accessGroups(app.id).map(_.exists(m.ids.contains))
-
-  /** 渡すスコープ. 同意を求めるクライアントでは同意した分だけ（同意が取り消されていれば None で、送らない）. */
-  private def allowedScopes(u: User, app: Application, c: OidcClientConfig): IO[Option[Set[String]]] =
-    if c.consent != "explicit" then IO.pure(Some(c.scopes.toSet))
-    else apps.consent(u.id, app.id).map(_.map(_.toSet.intersect(c.scopes.toSet)))
-
-  private def post(u: User,
-                   m: Membership,
-                   app: Application,
-                   c: OidcClientConfig,
+  /** 署名した JWT を送る. body: events（と claims）. */
+  private def post(c: OidcClientConfig,
                    uri: Uri,
-                   scopes: Set[String],
+                   sub: String,
+                   body: List[(String, Json)],
                    domain: String): IO[OutboxResult] =
     for {
-      values <- claims.build(u, m, app, c, scopes)
       now <- Time.now
       k <- keys.active(c.signingAlg)
       token = Jose.sign(
         k,
-        Json.obj(
-          "iss" -> cfg.urlOf(domain).asJson,
-          "aud" -> c.clientId.asJson,
-          "iat" -> now.getEpochSecond.asJson,
-          "exp" -> now.plusSeconds(300).getEpochSecond.asJson,
-          "jti" -> UUID.randomUUID().toString.asJson,
-          "sub" -> Claims.sub(u, c).asJson,
-          "events" -> Json.obj(UserUpdateNotifier.Event -> Json.obj()),
-          "claims" -> values
+        Json.fromFields(
+          List(
+            "iss" -> cfg.urlOf(domain).asJson,
+            "aud" -> c.clientId.asJson,
+            "iat" -> now.getEpochSecond.asJson,
+            "exp" -> now.plusSeconds(300).getEpochSecond.asJson,
+            "jti" -> UUID.randomUUID().toString.asJson,
+            "sub" -> sub.asJson
+          ) ++ body
         ),
         "secevent+jwt"
       )
@@ -113,6 +113,15 @@ final class UserUpdateNotifier(store: UserUpdateStore,
 
 object UserUpdateNotifier {
 
-  /** JWT の events に入れる種類. */
+  /** JWT の events に入れる種類: 使える人の値が変わった（受け手は、止めていたなら戻す合図にもする）. */
   val Event = "urn:sbirds:event:user-updated"
+
+  /** JWT の events に入れる種類: 使えなくなった. */
+  val RevokedEvent = "urn:sbirds:event:user-revoked"
+
+  private def updated(values: Json): List[(String, Json)] =
+    List("events" -> Json.obj(Event -> Json.obj()), "claims" -> values)
+
+  private def revoked(reason: RevokeReason): List[(String, Json)] =
+    List("events" -> Json.obj(RevokedEvent -> Json.obj("reason" -> reason.value.asJson)))
 }

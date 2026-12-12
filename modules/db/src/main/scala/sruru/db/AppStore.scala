@@ -70,7 +70,11 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
     ].unique.flatMap {
       case true => fail(AppError(ErrorCode.AppSlugTaken, s"スラッグ「${a.slug}」は使われています"))
       case false =>
-        sql"""update applications set slug = ${a.slug}, name = ${a.name}, description = ${a.description}, enabled = ${a.enabled},
+        // アクセスの制限を切り替えたら、使った人みんなへ知らせる（使えなくなった・使えるようになった）
+        sql"select restrict_access from applications where id = ${a.id}".query[Boolean].option.flatMap(before =>
+          UserUpdateStore.enqueueAppUsers(a.id).whenA(before.exists(_ != a.restrictAccess))
+        ) *>
+          sql"""update applications set slug = ${a.slug}, name = ${a.name}, description = ${a.description}, enabled = ${a.enabled},
                 launch_url = ${a.launchUrl}, show_in_portal = ${a.showInPortal}, require_mfa = ${a.requireMfa}, ip_allow = ${a.ipAllow.toArray},
                 restrict_access = ${a.restrictAccess}, updated_at = now() where id = ${a.id}""".update.run *>
           selectApp(None, fr"where a.id = ${a.id}").option.map(_.toRight(AppError(ErrorCode.AppNotFound)))
@@ -194,9 +198,17 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
   def allAccessGroups: IO[Map[UUID, List[UUID]]] =
     tx(sql"select app_id, group_id from application_groups".query[(UUID, UUID)].to[List].map(_.groupMap(_._1)(_._2)))
 
+  /** アクセスを許すグループを置き換える. 変わって、アクセスを制限しているなら、使った人みんなへ知らせる. */
   def setAccessGroups(appId: UUID, ids: List[UUID]): IO[Unit] =
-    tx(sql"delete from application_groups where app_id = $appId".update.run *> ids.distinct.traverse_(g =>
-      sql"insert into application_groups (app_id, group_id) values ($appId, $g)".update.run
+    tx(sql"select group_id from application_groups where app_id = $appId".query[UUID].to[List].flatMap(before =>
+      (
+        sql"delete from application_groups where app_id = $appId".update.run *> ids.distinct.traverse_(g =>
+          sql"insert into application_groups (app_id, group_id) values ($appId, $g)".update.run
+        ) *>
+          sql"select restrict_access from applications where id = $appId".query[Boolean].option.flatMap(r =>
+            UserUpdateStore.enqueueAppUsers(appId).whenA(r.contains(true))
+          )
+      ).whenA(before.toSet != ids.toSet)
     ))
 
   // ------------------------------------------------------------------ ドメインごとの上書き
@@ -284,6 +296,13 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
   def consent(userId: UUID, appId: UUID): IO[Option[List[String]]] =
     tx(sql"select scopes from consents where user_id = $userId and app_id = $appId".query[List[String]].option)
 
+  /** 複数の利用者の、そのアプリへの同意（同意の無い人は入らない）. */
+  def consentsOf(appId: UUID, userIds: List[UUID]): IO[Map[UUID, List[String]]] =
+    if userIds.isEmpty then IO.pure(Map.empty)
+    else
+      tx(sql"select user_id, scopes from consents where app_id = $appId and user_id = any(${userIds.distinct.toArray})"
+        .query[(UUID, List[String])].to[List].map(_.toMap))
+
   def putConsent(userId: UUID, appId: UUID, scopes: List[String]): IO[Unit] = tx(
     sql"""insert into consents (user_id, app_id, scopes) values ($userId, $appId, ${scopes.distinct.toArray})
           on conflict (user_id, app_id) do update set scopes = excluded.scopes, created_at = now()""".update.run.void
@@ -296,8 +315,10 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
       Instant
     )].to[List])
 
+  /** 同意を取り消す. 取り消したら、そのアプリへ知らせる（同意を求めるアプリでは user-revoked になる）. */
   def deleteConsent(userId: UUID, appId: UUID): IO[Boolean] =
-    tx(sql"delete from consents where user_id = $userId and app_id = $appId".update.run.map(_ > 0))
+    tx(sql"delete from consents where user_id = $userId and app_id = $appId".update.run
+      .flatTap(n => UserUpdateStore.enqueueApp(userId, appId).whenA(n > 0)).map(_ > 0))
 
   // ------------------------------------------------------------------ 利用の記録（解約のときの判断に使う）
 

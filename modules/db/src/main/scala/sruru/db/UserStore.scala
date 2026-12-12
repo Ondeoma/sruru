@@ -56,6 +56,20 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
   def findMany(ids: List[UUID]): IO[List[User]] =
     if ids.isEmpty then IO.pure(Nil) else tx(select(fr"where u.id = any(${ids.toArray})").to[List])
 
+  /**
+   * sub の候補になりうるユーザー（id・ユーザー名・確認済みのアドレスのどれかが当たる人）.
+   * 呼ぶ側で、そのクライアントの sub の作り方（Claims.sub）と照らし合わせる.
+   */
+  def subCandidates(subs: List[String]): IO[List[User]] =
+    if subs.isEmpty then IO.pure(Nil)
+    else {
+      val ids = subs.flatMap(s => scala.util.Try(UUID.fromString(s)).toOption).distinct.toArray
+      val lowered = subs.map(_.toLowerCase).distinct.toArray
+      tx(select(
+        fr"where u.id = any($ids) or lower(u.username) = any($lowered) or lower(u.verified_email) = any($lowered)"
+      ).to[List])
+    }
+
   def byUsername(username: String): IO[Option[User]] = tx(select(fr"where lower(u.username) = lower($username)").option)
 
   def byEmail(email: String): IO[List[User]] = tx(select(fr"where lower(u.email) = lower($email)").to[List])
@@ -209,7 +223,9 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
         .query[UUID].to[List]
     )
 
-  def delete(id: UUID): IO[Boolean] = tx(sql"delete from users where id = $id".update.run.map(_ > 0))
+  /** 消す. 使っていたアプリへの知らせ（user-revoked）を、消す前に sub を控えて積む（同じ取引の中で）. */
+  def delete(id: UUID): IO[Boolean] =
+    tx(UserUpdateStore.enqueue(List(id)) *> sql"delete from users where id = $id".update.run.map(_ > 0))
 
   // ------------------------------------------------------------------ パスワード
 
@@ -269,7 +285,7 @@ final class UserStore(xa: Transactor[IO]) extends TxStore(xa) {
   def setAvatar(id: UUID, data: Option[(Array[Byte], String)]): IO[Unit] = tx(
     sql"""update users set avatar = ${data.map(_._1)}, avatar_type = ${data.map(_._2)},
             avatar_updated_at = ${data.map(_ => Instant.now())}, updated_at = now() where id = $id""".update.run *>
-      UserUpdateStore.enqueue(List(id))
+      UserUpdateStore.enqueue(List(id)).void
   )
 
   // ------------------------------------------------------------------ 属性の定義

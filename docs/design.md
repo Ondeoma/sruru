@@ -209,17 +209,30 @@
 ## 利用者の情報の変更の知らせ（`UserUpdateNotifier`・`user_update_outbox`）
 
 ログインし直さなくても、アプリが新しいメールアドレス・名前・属性を使えるように、変わったら使っているアプリへ知らせる。
+使えなくなった人（無効・アクセスを許すグループの外・同意の取り消し・削除）も知らせ、アプリでも止められるようにする。
 
 - **積む**: `UserStore.save` で、アプリに渡しうる値（`UserStore.visible`. ユーザー名・確認済みのアドレス・名前・属性など）が
   変わったら、同じ取引の中で、その人の `app_usage` にあって `oidc_clients.user_update_uri` のあるアプリの分を積む。
   アイコンの変更、確認済みのアドレスを外された人も積む。未確認のアドレスに変えただけでは、渡す値が変わらないので積まない。
+  無効化・有効化（`disabled` も `visible` に入る）のほか、次でも積む（どれも `UserUpdateStore` の 1 つの文で、まとめて積む）:
+  - 削除（`UserStore.delete`. 消す前に積む）・同意の取り消し（`AppStore.deleteConsent`. そのアプリの分だけ）。
+  - グループの出入り（`GroupStore` の直接・動的なメンバーの変更・グループの削除・親の変更）. 出入りした人の分のうち、
+    アクセスを制限していて、そのグループか祖先を許したアプリの分だけ。
+  - アプリのアクセスの制限の切り替え・許すグループの変更（`AppStore.save`・`setAccessGroups`）. そのアプリを使った人みんなの分。
+  積むときに、そのアプリでの `sub`（`Claims.sub` と同じ作り方を SQL で）と使ったホスト名を控える（消した人にも送れるように.
+  送信待ちは利用者への外部キーを持たない）。
 - **送る**: 5 秒ごとに、時刻の来たものを送る（`for update skip locked` でほかのノードと重ならない）。値は送る時に作るので、
   続けて変わっても 1 回にまとまる。`app_usage.domain`（そのアプリを使ったホスト名. 分からなければ、そのアプリでいちばん多いホスト名）の要求として作り、iss もそのホスト名の issuer。
 - **本文**: `POST user_update_uri`、`application/x-www-form-urlencoded` の `user_update_token=<JWT>`。JWT は ID トークンと同じ鍵で
   署名し（ヘッダーの typ は `secevent+jwt`）、`iss`・`aud`（client_id）・`iat`・`exp`（5 分）・`jti`・`sub`（クライアントの subMode）・
-  `events`（`urn:sbirds:event:user-updated`）・`claims`（ID トークンと同じ作り方. クライアントのスコープとクレームの対応）を入れる。
+  `events` を入れる。種類は送る時点の状態で決める（`UserAccess`. 照らし合わせの API と同じ条件）:
+  使える人には `urn:sbirds:event:user-updated` と `claims`（ID トークンと同じ作り方. クライアントのスコープとクレームの対応）、
+  それ以外には `urn:sbirds:event:user-revoked`（`reason`: `disabled`・`access_removed`・`consent_revoked`・`deleted`. `claims` なし）。
+  消した人には、積んだときに控えた `sub` で `deleted` を送る。
 - **送り直し**: 2xx 以外・つながらないときは、30 秒から倍々（最大 1 時間）で 10 回まで送り直す。超えたら、次に変わるまで送らない。
-  送れたら消す。利用者・アプリが無効・知らせる先がなくなったら、送らずに消す。
+  送れたら消す。アプリが無効・知らせる先がなくなったら、送らずに消す。
+- **照らし合わせ**: `POST /api/directory/status`（`DirectoryRoutes`）は、sub をクライアントの subMode で解き（候補を読んで `Claims.sub` と比べる）、
+  `UserAccess.checkMany` で所属・同意をまとめて読んで、`active`・`revoked`（理由）・`unknown` を返す。
 
 ## 監査ログ
 

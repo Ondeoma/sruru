@@ -379,7 +379,7 @@ class MagicLinkSpec extends CatsEffectSuite {
       _ <- groups.addMember(g.id, in.id)
       _ <- env.apps.save(a.copy(restrictAccess = true))
       _ <- env.apps.setAccessGroups(a.id, List(g.id))
-      app = new DirectoryRoutes(env.users, env.apps, null, cfg).routes.orNotFound
+      app = new DirectoryRoutes(env.users, groups, env.apps, null, cfg).routes.orNotFound
       bad <- call(app, oc.clientId, "wrong", "magic-")
       _ = assertEquals(bad._1, Status.Unauthorized)
       ok <- call(app, oc.clientId, Secret, "magic-")

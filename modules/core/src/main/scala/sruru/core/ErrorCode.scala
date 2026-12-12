@@ -77,6 +77,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case DirectoryNotAllowed extends ErrorCode("SRURU-2045", 403, "公開クライアントは利用者を探せません")
   case AppLeaveNotAllowed extends ErrorCode("SRURU-2046", 403, "公開クライアントは解約を知らせられません")
   case MfaReauthRequired extends ErrorCode("SRURU-2047", 401, "本人確認のため、2 段階認証を済ませてください")
+  case DirectoryStatusTooMany extends ErrorCode("SRURU-2048", 400, "一度に照らし合わせられるのは 500 件までです")
   case UsernameTaken extends ErrorCode("SRURU-3001", 409, "このユーザー名は使われています")
   case UserNotFound extends ErrorCode("SRURU-3002", 404, "ユーザーが見つかりません")
   case AdminSelfDemote extends ErrorCode("SRURU-3003", 400, "自分の管理者の権限を外したり、自分を無効にしたりはできません")

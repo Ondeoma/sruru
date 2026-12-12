@@ -91,7 +91,13 @@ final class GroupStore(xa: Transactor[IO]) extends TxStore(xa) {
         cycles(g.id, g.parentIds).flatMap {
           case true => fail(AppError(ErrorCode.GroupParentCycle))
           case false =>
-            setParents(g.id, g.parentIds) *>
+            // 親が変わると、メンバーが使えるアプリが変わりうる（変わる前と後の両方で、許したアプリへの知らせを積む）
+            sql"select parent_id from group_parents where group_id = ${g.id}".query[UUID].to[List].flatMap(before =>
+              if before.toSet == g.parentIds.toSet then setParents(g.id, g.parentIds)
+              else
+                UserUpdateStore.enqueueGroupMembers(g.id) *> setParents(g.id, g.parentIds) *>
+                  UserUpdateStore.enqueueGroupMembers(g.id).void
+            ) *>
               sql"""update groups set name = ${g.name}, description = ${g.description}, attributes = ${g.attributes},
                     is_admin = ${g.isAdmin}, rule = ${g.rule}, source = ${g.source}, external_id = ${g.externalId},
                     priority = ${g.priority}, policy = ${g.policy}, updated_at = now()
@@ -101,7 +107,10 @@ final class GroupStore(xa: Transactor[IO]) extends TxStore(xa) {
     }
   ))
 
-  def delete(id: UUID): IO[Boolean] = invalidate(tx(sql"delete from groups where id = $id".update.run.map(_ > 0)))
+  /** 消す. メンバーがこのグループで使えていたアプリへの知らせを、消す前に積む. */
+  def delete(id: UUID): IO[Boolean] = invalidate(tx(
+    UserUpdateStore.enqueueGroupMembers(id) *> sql"delete from groups where id = $id".update.run.map(_ > 0)
+  ))
 
   // ------------------------------------------------------------------ メンバー
 
@@ -127,20 +136,31 @@ final class GroupStore(xa: Transactor[IO]) extends TxStore(xa) {
     )
   )
 
+  // メンバーの出入りでは、出入りした人の、そのグループで使えるかが変わるアプリへの知らせを同じ取引で積む
+
   def addMember(groupId: UUID, userId: UUID): IO[Boolean] =
-    tx(sql"insert into group_members (group_id, user_id) values ($groupId, $userId) on conflict do nothing".update.run.map(
-      _ > 0
-    ))
+    tx(sql"insert into group_members (group_id, user_id) values ($groupId, $userId) on conflict do nothing".update.run
+      .flatTap(n => UserUpdateStore.enqueueAccess(List(groupId), List(userId)).whenA(n > 0)).map(_ > 0))
 
   def removeMember(groupId: UUID, userId: UUID): IO[Boolean] =
-    tx(sql"delete from group_members where group_id = $groupId and user_id = $userId".update.run.map(_ > 0))
+    tx(sql"delete from group_members where group_id = $groupId and user_id = $userId".update.run
+      .flatTap(n => UserUpdateStore.enqueueAccess(List(groupId), List(userId)).whenA(n > 0)).map(_ > 0))
 
   def setMembers(groupId: UUID, userIds: List[UUID]): IO[Unit] = tx(
-    sql"delete from group_members where group_id = $groupId and not (user_id = any(${userIds.toArray}))".update.run *>
-      userIds.distinct.traverse_(u =>
-        sql"insert into group_members (group_id, user_id) values ($groupId, $u) on conflict do nothing".update.run
-      )
+    replaceUsers("group_members", groupId, userIds).flatMap(UserUpdateStore.enqueueAccess(List(groupId), _)).void
   )
+
+  /** グループのメンバー（table: group_members か group_dynamic_members）を置き換え、出入りした人を返す（まとめて1つの文で）. */
+  private def replaceUsers(table: String, groupId: UUID, userIds: List[UUID]): ConnectionIO[List[UUID]] = {
+    val t = Fragment.const(table)
+    val ids = userIds.distinct.toArray
+    (
+      (fr"delete from" ++ t ++ fr"where group_id = $groupId and not (user_id = any($ids)) returning user_id")
+        .query[UUID].to[List],
+      (fr"insert into" ++ t ++ fr"(group_id, user_id) select $groupId, x from unnest($ids) as t(x)" ++
+        fr"on conflict do nothing returning user_id").query[UUID].to[List]
+    ).mapN(_ ++ _)
+  }
 
   /** すべてのグループの手動のメンバー（グループ → ユーザー）. */
   def allMembers: IO[Map[UUID, List[UUID]]] =
@@ -179,18 +199,25 @@ final class GroupStore(xa: Transactor[IO]) extends TxStore(xa) {
       } yield userIds.map(u => u -> Membership.expand(grouped.getOrElse(u, Nil), byId)).toMap
 
   /** 動的なメンバーを置き換える（ユーザー1人分. 対象はルールのあるグループ）. */
-  def setDynamicForUser(userId: UUID, groupIds: List[UUID]): IO[Unit] = tx(
-    sql"delete from group_dynamic_members where user_id = $userId and not (group_id = any(${groupIds.toArray}))".update.run *>
-      groupIds.traverse_(g =>
-        sql"insert into group_dynamic_members (group_id, user_id) values ($g, $userId) on conflict do nothing".update.run
-      )
-  )
+  def setDynamicForUser(userId: UUID, groupIds: List[UUID]): IO[Unit] = {
+    val ids = groupIds.distinct.toArray
+    tx(
+      (
+        sql"""delete from group_dynamic_members where user_id = $userId and not (group_id = any($ids))
+              returning group_id""".query[UUID].to[List],
+        sql"""insert into group_dynamic_members (group_id, user_id) select x, $userId from unnest($ids) as t(x)
+              on conflict do nothing returning group_id""".query[UUID].to[List]
+      ).mapN(_ ++ _).flatMap(UserUpdateStore.enqueueAccess(_, List(userId))).void
+    )
+  }
 
   /** 動的なメンバーを置き換える（グループ1つ分）. */
   def setDynamicForGroup(groupId: UUID, userIds: List[UUID]): IO[Unit] =
-    tx(sql"delete from group_dynamic_members where group_id = $groupId".update.run *> userIds.traverse_(u =>
-      sql"insert into group_dynamic_members (group_id, user_id) values ($groupId, $u) on conflict do nothing".update.run
-    ))
+    tx(replaceUsers(
+      "group_dynamic_members",
+      groupId,
+      userIds
+    ).flatMap(UserUpdateStore.enqueueAccess(List(groupId), _)).void)
 
   // ------------------------------------------------------------------ ポリシーを編集できる人
 
