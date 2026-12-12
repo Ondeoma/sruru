@@ -77,13 +77,14 @@ final class LoginRoutes(login: LoginService,
   /**
    * 画面の名前（ポリシーの「表示」・グループの上書き）を、画面の配信（Spa.routes の appNames）に渡す形で返す.
    * index.html の <title> と PWA の manifest の名前が、この名前になる（ブックマークの既定の名前にも使われる）.
+   * ロゴ（ポリシーの「表示」のロゴ）を設定していれば、タブのアイコンもそのロゴにする.
    */
   def appNames(req: Request[IO]): IO[Map[String, String]] =
-    (policies.get, auth.activeFor(req)).flatMapN(policyOf).map(p =>
-      Option(p.branding.title).map(_.trim).filter(_.nonEmpty).fold(Map.empty[String, String])(t =>
-        Map(sbirds.auth.AppNames.SelfKey -> t)
-      )
-    )
+    (policies.get, auth.activeFor(req)).flatMapN(policyOf).map { p =>
+      import sbirds.auth.AppNames.{LogoPrefix, SelfKey}
+      Option(p.branding.title).map(_.trim).filter(_.nonEmpty).map(SelfKey -> _).toMap ++
+        p.branding.logo.map(l => (LogoPrefix + SelfKey) -> Branding.logoUrl(Some(l)))
+    }
 
   private def getClientConfig(req: Request[IO]): IO[Response[IO]] = {
     // ログインしていれば、使用中のアカウントのグループの上書き（サービス名・ロゴ・案内）を反映する
