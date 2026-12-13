@@ -13,10 +13,14 @@ import scala.util.Try
 /**
  * パスキー（WebAuthn Level 2）の登録と照合. 構成証明（attestation）は求めない（"none"）ので、登録では
  * clientDataJSON・認証器のデータ・公開鍵の形だけを確かめる. 照合では署名と、RP ID・オリジン・チャレンジ・フラグを確かめる.
- * 使える署名の方式は ES256（-7）・EdDSA（-8. Ed25519）・RS256（-257）.
+ * 使える署名の方式は ES256（-7）・EdDSA（-8. Ed25519）・RS256（-257）と、量子耐性の ML-DSA-44/65/87（-48・-49・-50. 鍵は COSE の AKP）.
+ * ML-DSA は対応する認証器が出たら使えるように、一覧の末尾に置く（認証器は一覧の前から選ぶ）.
  */
 object WebAuthn {
-  val Algorithms: List[Int] = List(-7, -8, -257)
+  val Algorithms: List[Int] = List(-7, -8, -257, -49, -48, -50)
+
+  /** COSE の ML-DSA の方式（alg の番号 → JOSE の名前）. */
+  private val MlDsa: Map[Long, String] = Map(-48L -> "ML-DSA-44", -49L -> "ML-DSA-65", -50L -> "ML-DSA-87")
 
   private val FlagUp = 0x01
   private val FlagUv = 0x04
@@ -200,6 +204,17 @@ object WebAuthn {
                 ))
               case _ => Left("RSA の公開鍵が正しくありません")
             }
+          // AKP・ML-DSA（公開鍵そのものは -1）. JWK の形にして sbirds-lib の Jose で読む
+          case (Some(7L), Some(a: Long)) if MlDsa.contains(a) =>
+            bytes(-1L) match {
+              case Some(pub) =>
+                sbirds.auth.Jose.publicKey(io.circe.Json.obj(
+                  "kty" -> io.circe.Json.fromString("AKP"),
+                  "alg" -> io.circe.Json.fromString(MlDsa(a)),
+                  "pub" -> io.circe.Json.fromString(java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(pub))
+                ))
+              case None => Left("ML-DSA の公開鍵が正しくありません")
+            }
           case _ => Left("対応していない公開鍵の形です")
         }
       }.toEither.left.map(_ => "公開鍵を読めません").flatten
@@ -210,6 +225,7 @@ object WebAuthn {
       val name = alg match {
         case -7 => "SHA256withECDSA" // 署名は ASN.1（DER）の形
         case -8 => "Ed25519"
+        case -48 | -49 | -50 => "ML-DSA"
         case _ => "SHA256withRSA"
       }
       val s = Signature.getInstance(name)

@@ -89,8 +89,8 @@ class SecuritySpec extends munit.FunSuite {
     assertEquals(Totp.base32Decode(secret).toList, "12345678901234567890".getBytes.toList)
   }
 
-  test("JWS RS256・ES256 の署名と検証") {
-    List("RS256", "ES256").foreach { alg =>
+  test("JWS の署名と検証（IdP が使う方式すべて. ML-DSA-65 を含む）") {
+    Jose.SigningAlgs.foreach { alg =>
       val kp = Jose.generate(alg)
       val key = SigningKey("k1", alg, kp.getPrivate, kp.getPublic, None)
       val jwt = Jose.sign(key, Json.obj("sub" -> "u".asJson))

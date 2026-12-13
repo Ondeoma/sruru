@@ -232,7 +232,7 @@ val nameIdFormats = List(
         <div class="grid3">
           <label class="field"><span>同意の画面</span><select v-model="s.consent"><option value="implicit">出さない（社内のアプリ）</option><option value="explicit">出す</option></select></label>
           <label class="field"><span>ユーザーの識別子（sub）</span><select v-model="s.subMode"><option value="id">内部の ID（変わらない）</option><option value="username">ユーザー名</option><option value="email">メールアドレス</option></select></label>
-          <label class="field"><span>署名のアルゴリズム</span><select v-model="s.alg"><option value="RS256">RS256</option><option value="ES256">ES256</option></select></label>
+          <label class="field"><span>署名のアルゴリズム</span><select v-model="s.alg"><option value="RS256">RS256</option><option value="ES256">ES256</option><option value="ML-DSA-65">ML-DSA-65（量子耐性. sbirds のサービスだけ）</option></select></label>
           <label class="field"><span>アクセストークンの有効期間（秒）</span><input type="number" min="60" v-model="s.accessTtl"></label>
           <label class="field"><span>ID トークンの有効期間（秒）</span><input type="number" min="60" v-model="s.idTtl"></label>
           <label class="field"><span>リフレッシュトークンの有効期間（秒）</span><input type="number" min="0" v-model="s.refreshTtl"></label>

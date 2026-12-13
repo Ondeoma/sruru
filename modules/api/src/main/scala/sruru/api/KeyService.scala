@@ -10,7 +10,10 @@ import sbirds.auth.SecretBox
 
 import java.time.Instant
 
-/** 署名鍵（RS256・ES256）. DB に暗号化して保存し、各ノードは1分ごとに読み直す（鍵の入れ替えをほかのノードにも反映する）. */
+/**
+ * 署名鍵（RS256・ES256・ML-DSA-65. Jose.SigningAlgs）. DB に暗号化して保存し、各ノードは1分ごとに読み直す（鍵の入れ替えをほかのノードにも反映する）.
+ * クライアントごとの署名の方式（signingAlg）の鍵で署名する. sbirds のクライアントは ML-DSA-65（量子耐性）に切り替えられる.
+ */
 final class KeyService(store: TokenStore,
                        box: SecretBox,
                        cache: Ref[IO, Option[(Long, List[(StoredKey, SigningKey)])]],
@@ -35,7 +38,7 @@ final class KeyService(store: TokenStore,
   /** 使用中の鍵がなければ作る（複数ノードが同時に起動しても1つだけ）. */
   def ensure: IO[Unit] =
     store.withKeyLock(store.keysC.flatMap { ks =>
-      List("RS256", "ES256").filterNot(a => ks.exists(k => k.alg == a && k.active && k.retiredAt.isEmpty))
+      Jose.SigningAlgs.filterNot(a => ks.exists(k => k.alg == a && k.active && k.retiredAt.isEmpty))
         .traverse_(a => store.addKeyC(generate(a)))
     }) *> cache.set(None)
 

@@ -139,7 +139,7 @@ final class OidcRoutes(protected val apps: AppStore,
     "response_modes_supported" -> List("query", "form_post").asJson,
     "grant_types_supported" -> OAuthGrants.all.asJson,
     "subject_types_supported" -> List("public").asJson,
-    "id_token_signing_alg_values_supported" -> List("RS256", "ES256").asJson,
+    "id_token_signing_alg_values_supported" -> Jose.SigningAlgs.asJson,
     "scopes_supported" -> SupportedScopes.asJson,
     "token_endpoint_auth_methods_supported" -> List("client_secret_basic", "client_secret_post", "none").asJson,
     "code_challenge_methods_supported" -> List("S256").asJson,
@@ -345,6 +345,7 @@ final class OidcRoutes(protected val apps: AppStore,
     }
   }
 
+  /** at_hash. ML-DSA は OIDC に決まりが無いので、RS256・ES256 と同じ SHA-256 の左半分にする（sbirds の RP は確かめない）. */
   private def atHash(at: String, alg: String): String = {
     val d = java.security.MessageDigest.getInstance("SHA-256").digest(at.getBytes(StandardCharsets.US_ASCII))
     Crypto.b64url.encodeToString(d.take(d.length / 2))

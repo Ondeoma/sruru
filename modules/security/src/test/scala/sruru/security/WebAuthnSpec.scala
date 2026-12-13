@@ -53,6 +53,12 @@ class WebAuthnSpec extends munit.FunSuite {
     Key(kp, enc(List(1 -> 1, 3 -> -8, -1 -> 6, -2 -> x)), "Ed25519")
   }
 
+  /** ML-DSA-65（COSE の AKP. 公開鍵そのものは -1. X.509 の形の末尾 1952 バイト）. */
+  private def mlDsa65(): Key = {
+    val kp = KeyPairGenerator.getInstance("ML-DSA-65").generateKeyPair()
+    Key(kp, enc(List(1 -> 7, 3 -> -49, -1 -> kp.getPublic.getEncoded.takeRight(1952))), "ML-DSA")
+  }
+
   private def clientData(kind: String, challenge: Array[Byte], o: String = origin): Array[Byte] =
     s"""{"type":"$kind","challenge":"${Crypto.b64url.encodeToString(challenge)}","origin":"$o","crossOrigin":false}"""
       .getBytes(StandardCharsets.UTF_8)
@@ -164,6 +170,14 @@ class WebAuthnSpec extends munit.FunSuite {
     val ch = Crypto.randomBytes(32)
     assertEquals(register(k, ch)._2.map(_.alg), Right(-8))
     assertEquals(assertion(k, ch, 1), Right(WebAuthn.Asserted(1, true)))
+  }
+
+  test("照合: ML-DSA-65 の資格情報（量子耐性. 対応する認証器が出たら使える）") {
+    val k = mlDsa65()
+    val ch = Crypto.randomBytes(32)
+    assertEquals(register(k, ch)._2.map(_.alg), Right(-49))
+    assertEquals(assertion(k, ch, 1), Right(WebAuthn.Asserted(1, true)))
+    assert(assertion(k, ch, 2, tamper = true).isLeft)
   }
 
   test("CBOR: 余分なデータ・長さ不定・途中で終わるものは断る") {

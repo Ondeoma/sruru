@@ -985,7 +985,7 @@ final class AdminRoutes(dir: Directory,
 
   private def postAdminKeysRotate(req: Request[IO]): IO[Response[IO]] =
     admin(req) { p =>
-      val alg = param(req, "alg").filter(Set("RS256", "ES256")).getOrElse("RS256")
+      val alg = param(req, "alg").filter(Jose.SigningAlgs.contains).getOrElse("RS256")
       keys.rotate(alg).flatMap(k =>
         audited(audit, req, p, "key.rotate", Some(("key", k.kid, alg))) *>
           Ok(KeyDto(k.kid, k.alg, k.active, k.createdAt, k.retiredAt))
@@ -1456,7 +1456,11 @@ final class AdminRoutes(dir: Directory,
             (),
             "リダイレクト URI を1つ以上登録してください"
           )
-          _ <- Either.cond(Set("RS256", "ES256").contains(o.signingAlg), (), "署名のアルゴリズムは RS256 か ES256 です")
+          _ <- Either.cond(
+            Jose.SigningAlgs.contains(o.signingAlg),
+            (),
+            s"署名のアルゴリズムは ${Jose.SigningAlgs.mkString("・")} のどれかです"
+          )
           _ <- Either.cond(
             o.accessTokenTtl >= 60 && o.idTokenTtl >= 60 && o.refreshTokenTtl >= 60,
             (),

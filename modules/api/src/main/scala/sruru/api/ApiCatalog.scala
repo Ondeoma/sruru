@@ -192,7 +192,7 @@ object ApiCatalog {
     Endpoint("GET", "/api/admin/tokens", "すべての API トークン → [ApiTokenDto]"),
     Endpoint("DELETE", "/api/admin/tokens/{id}", "API トークンを削除"),
     Endpoint("GET", "/api/admin/keys", "署名鍵 → [KeyDto]"),
-    Endpoint("POST", "/api/admin/keys/rotate?alg=RS256|ES256", "署名鍵を入れ替える → KeyDto"),
+    Endpoint("POST", "/api/admin/keys/rotate?alg=RS256|ES256|ML-DSA-65", "署名鍵を入れ替える → KeyDto"),
     Endpoint("DELETE", "/api/admin/keys/{kid}", "使っていない鍵を退役させる"),
     Endpoint(
       "GET",

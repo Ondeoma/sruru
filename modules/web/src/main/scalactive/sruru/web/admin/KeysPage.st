@@ -28,7 +28,8 @@ def sorted(s: State) = s.keys.mapC(_.sortBy(k => (k.retiredAt.isDefined, !k.acti
   <section>
     <div class="page-head"><h1>署名鍵</h1>
       <button @click='rotate(s, "RS256")'>RS256 の鍵を新しくする</button>
-      <button @click='rotate(s, "ES256")'>ES256 の鍵を新しくする</button></div>
+      <button @click='rotate(s, "ES256")'>ES256 の鍵を新しくする</button>
+      <button @click='rotate(s, "ML-DSA-65")'>ML-DSA-65 の鍵を新しくする</button></div>
     <p class="small muted">ID トークン・アクセストークン・SAML の署名に使う鍵です。定期的に新しくすると安全です。新しくした後も、古い鍵は JWKS で公開したまま残り、
       使い終わったら退役させます。</p>
     <div class="table-wrap">
