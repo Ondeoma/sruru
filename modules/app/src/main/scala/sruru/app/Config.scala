@@ -5,6 +5,7 @@ import sbirds.db.*
 import cats.effect.*
 import sruru.api.*
 import sbirds.mail.SmtpConfig
+import sbirds.auth.SecretBox
 
 /** 設定は環境変数から読む. */
 object Config {
@@ -25,10 +26,9 @@ object Config {
         "APP_SECRET・DATABASE_PASSWORD が例示の値（change-me）のままです。秘密の値に変えてください"
       )
       secret <- opt("APP_SECRET") match {
-        case Some(s) if s.length >= 16 => Right(s)
-        case Some(_) => Left("APP_SECRET は16文字以上にしてください")
-        case None if dev => Right("sruru-development-secret")
-        case None => Left("APP_SECRET（16文字以上の秘密の値. 全ノードで同じ値）を設定してください")
+        case Some(s) => SecretBox.checkSecret(s)
+        case None if dev => Right("sruru-development-secret-0123456789")
+        case None => Left(s"APP_SECRET（${SecretBox.MinSecretLength}文字以上の秘密の値. 全ノードで同じ値）を設定してください")
       }
       tls <- (opt("TLS_KEYSTORE"), opt("TLS_KEYSTORE_PASSWORD")) match {
         case (Some(k), Some(p)) => Right(Some(TlsConfig(k, p, int("HTTPS_PORT").getOrElse(8443))))
@@ -76,6 +76,7 @@ object Config {
         staticDir = opt("STATIC_DIR"),
         smtp = smtp,
         appSecret = secret,
+        appSecretPrevious = SecretBox.previous(opt("APP_SECRET_PREVIOUS")),
         tls = tls
       )
     }).left.map(new IllegalArgumentException(_))

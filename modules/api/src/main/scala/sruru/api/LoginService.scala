@@ -10,6 +10,7 @@ import io.circe.syntax.*
 import sruru.core.*
 import sruru.db.*
 import sruru.security.*
+import sbirds.auth.SecretBox
 import sruru.shared.*
 
 import java.time.Instant
@@ -543,7 +544,7 @@ final class LoginService(dir: Directory,
                   val ok: IO[Option[String]] = req.method match {
                     case "totp" if p.mfa.allowTotp =>
                       factors.totps(u.id).flatMap(_.filter(_.confirmed).collectFirstSomeM { d =>
-                        box.decrypt(d.secretEnc).flatMap(s =>
+                        box.decrypt(d.secretEnc, Secrets.totp(d.id)).flatMap(s =>
                           Totp.verify(s, req.code, now.getEpochSecond, d.lastUsedStep)
                         ) match {
                           case Some(step) => factors.useTotp(d.id, step).map(Option.when(_)(Amr.Otp))
@@ -795,12 +796,13 @@ final class LoginService(dir: Directory,
         else
           dir.policyFor(u).flatMap { p =>
             val secret = Totp.newSecret()
-            factors.deleteUnconfirmedTotps(u.id) *> factors.addTotp(u.id, "認証アプリ", box.encrypt(secret)).flatMap { d =>
-              dto(
-                f,
-                _.copy(totpSetup = Some(TotpSetupDto(d.id, secret, Totp.uri(p.branding.title, u.username, secret))))
-              ).map(Right(_))
-            }
+            factors.deleteUnconfirmedTotps(u.id) *>
+              factors.addTotp(u.id, "認証アプリ", id => box.encrypt(secret, Secrets.totp(id))).flatMap { d =>
+                dto(
+                  f,
+                  _.copy(totpSetup = Some(TotpSetupDto(d.id, secret, Totp.uri(p.branding.title, u.username, secret))))
+                ).map(Right(_))
+              }
           }
       }
     }
@@ -813,7 +815,9 @@ final class LoginService(dir: Directory,
           case _ if isStepUp(f) => Res.fail(ErrorCode.MfaEnrollNotInStepUp)
           case Some(d) if d.userId == u.id && !d.confirmed && f.stage == "enroll_mfa" =>
             Time.now.flatMap { now =>
-              box.decrypt(d.secretEnc).flatMap(s => Totp.verify(s, req.code, now.getEpochSecond, 0)) match {
+              box.decrypt(d.secretEnc, Secrets.totp(d.id)).flatMap(s =>
+                Totp.verify(s, req.code, now.getEpochSecond, 0)
+              ) match {
                 case None => Res.fail(AppError(ErrorCode.TotpCodeWrong))
                 case Some(step) =>
                   for {

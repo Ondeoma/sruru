@@ -11,6 +11,7 @@ import org.http4s.circe.CirceEntityCodec.*
 import sruru.core.*
 import sruru.db.*
 import sruru.security.*
+import sbirds.auth.SecretBox
 import sruru.shared.*
 
 import java.util.UUID
@@ -662,16 +663,19 @@ final class MeRoutes(dir: Directory,
   private def startTotp(p: Principal): IO[TotpSetupDto] =
     dir.policyFor(p.user).flatMap { pol =>
       val secret = Totp.newSecret()
-      factors.deleteUnconfirmedTotps(p.id) *> factors.addTotp(p.id, "認証アプリ", box.encrypt(secret)).map(d =>
-        TotpSetupDto(d.id, secret, Totp.uri(pol.branding.title, p.user.username, secret))
-      )
+      factors.deleteUnconfirmedTotps(p.id) *>
+        factors.addTotp(p.id, "認証アプリ", id => box.encrypt(secret, Secrets.totp(id))).map(d =>
+          TotpSetupDto(d.id, secret, Totp.uri(pol.branding.title, p.user.username, secret))
+        )
     }
 
   private def verifyTotp(p: Principal, r: TotpVerifyReq, c: ReqCtx): Res[RecoveryCodesDto] =
     factors.totp(r.id).flatMap {
       case Some(d) if d.userId == p.id && !d.confirmed =>
         Time.now.flatMap { now =>
-          box.decrypt(d.secretEnc).flatMap(s => Totp.verify(s, r.code, now.getEpochSecond, 0)) match {
+          box.decrypt(d.secretEnc, Secrets.totp(d.id)).flatMap(s =>
+            Totp.verify(s, r.code, now.getEpochSecond, 0)
+          ) match {
             case None => Res.fail(ErrorCode.MfaCodeWrong)
             case Some(step) =>
               for {

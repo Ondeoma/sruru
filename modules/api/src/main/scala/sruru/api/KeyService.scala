@@ -6,6 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import sruru.db.*
 import sruru.security.*
+import sbirds.auth.SecretBox
 
 import java.time.Instant
 
@@ -22,7 +23,7 @@ final class KeyService(store: TokenStore,
     StoredKey(
       kid,
       alg,
-      box.encrypt(Jose.encodePrivate(kp.getPrivate)),
+      box.encrypt(Jose.encodePrivate(kp.getPrivate), Secrets.signingKey(kid)),
       Jose.publicJwk(kid, alg, kp.getPublic),
       cert.map(Jose.certPem),
       true,
@@ -40,7 +41,7 @@ final class KeyService(store: TokenStore,
 
   private def decode(k: StoredKey): Option[SigningKey] =
     for {
-      enc <- box.decrypt(k.privateEnc)
+      enc <- box.decrypt(k.privateEnc, Secrets.signingKey(k.kid))
       priv <- scala.util.Try(Jose.decodePrivate(k.alg, enc)).toOption
       pub <- Jose.publicKey(k.publicJwk).toOption
     } yield SigningKey(

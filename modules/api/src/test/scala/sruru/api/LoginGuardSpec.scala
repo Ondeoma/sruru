@@ -48,7 +48,7 @@ class LoginGuardSpec extends CatsEffectSuite {
   /** Main と同じ組み立て（外部への HTTP は使わない）. */
   private final class Env(xa: doobie.Transactor[IO]) {
     private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    val box = new SecretBox("sruru-test-secret-0123456789")
+    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val users = new UserStore(xa)
     val sessions = new SessionStore(xa)
     val factors = new FactorStore(xa)
@@ -167,7 +167,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       (u, bs, _) = li
       // 登録済みの認証アプリがあれば、その確認（mfa）へ進む
       secret = Totp.newSecret()
-      d <- env.factors.addTotp(u.id, "認証アプリ", env.box.encrypt(secret))
+      d <- env.factors.addTotp(u.id, "認証アプリ", id => env.box.encrypt(secret, Secrets.totp(id)))
       _ <- env.factors.confirmTotp(d.id, 0)
       f <- stepUp(env, login, u, bs)
       _ = assertEquals(f.stage, "mfa")
@@ -178,7 +178,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       _ <- env.sessions.saveFlow(flow.copy(stage = "enroll_mfa"))
       e1 <- login.enrollTotp(bs, f.id)
       _ = assertEquals(e1.left.map(_.code), Left(ErrorCode.MfaEnrollNotInStepUp))
-      pending <- env.factors.addTotp(u.id, "攻撃者のアプリ", env.box.encrypt(Totp.newSecret()))
+      pending <- env.factors.addTotp(u.id, "攻撃者のアプリ", id => env.box.encrypt(Totp.newSecret(), Secrets.totp(id)))
       e2 <- login.verifyEnroll(ctx, bs, FlowTotpVerifyReq(f.id, pending.id, "000000"))
       _ = assertEquals(e2.left.map(_.code), Left(ErrorCode.MfaEnrollNotInStepUp))
       ts <- env.factors.totps(u.id)
@@ -259,7 +259,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       li <- env.loggedIn
       (u, _, _) = li
       secret = Totp.newSecret()
-      d <- env.factors.addTotp(u.id, "認証アプリ", env.box.encrypt(secret))
+      d <- env.factors.addTotp(u.id, "認証アプリ", id => env.box.encrypt(secret, Secrets.totp(id)))
       _ <- env.factors.confirmTotp(d.id, 0)
       // 1回目: 2つ目の要素を求め、省略を選べる
       r1 <- passwordLogin(login, ctx, u)
@@ -315,7 +315,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       // 要素がまだなければ、パスワードだけのログインでも登録できる
       r1 <- addTotp(app, ck)
       _ = assertEquals(r1._1, Status.Ok)
-      d <- env.factors.addTotp(u.id, "認証アプリ", env.box.encrypt(Totp.newSecret()))
+      d <- env.factors.addTotp(u.id, "認証アプリ", id => env.box.encrypt(Totp.newSecret(), Secrets.totp(id)))
       _ <- env.factors.confirmTotp(d.id, 0)
       // 要素があれば、多要素でのログインを求める（画面は多要素認証の追加へ移る）
       r2 <- addTotp(app, ck)

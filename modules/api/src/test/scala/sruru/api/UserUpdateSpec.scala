@@ -55,7 +55,7 @@ class UserUpdateSpec extends CatsEffectSuite {
     val apps = new AppStore(xa)
     val tokens = new TokenStore(xa)
     val sessions = new SessionStore(xa)
-    val box = new SecretBox("sruru-test-secret-0123456789")
+    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val tag = UUID.randomUUID().toString.take(8)
     val key = "nick_" + tag
     val now = Instant.now()

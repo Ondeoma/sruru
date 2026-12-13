@@ -22,7 +22,6 @@ import sruru.api.*
 import sruru.db.*
 import sbirds.mail.{SmtpConfig, SmtpMailer}
 import sbirds.observe.{HttpClientTelemetry, HttpTelemetry, Metrics, RumRoutes, Telemetry}
-import sruru.security.SecretBox
 
 import scala.concurrent.duration.*
 
@@ -35,6 +34,7 @@ final case class AppConfig(port: Int,
                            staticDir: Option[String],
                            smtp: Option[SmtpConfig],
                            appSecret: String,
+                           appSecretPrevious: List[String],
                            tls: Option[TlsConfig])
 
 object Main extends IOApp.Simple {
@@ -93,7 +93,7 @@ object Main extends IOApp.Simple {
           timeout = 30.seconds,
           maxResponseHeaderSize = Some(64 * 1024) // 大きなヘッダーを返すサイトもある
         ).map(HttpClientTelemetry(_))
-        box = new SecretBox(cfg.appSecret)
+        box = Secrets.box(cfg.appSecret, cfg.appSecretPrevious)
         users = new UserStore(xa)
         groups = new GroupStore(xa)
         sessions = new SessionStore(xa)
@@ -206,6 +206,8 @@ object Main extends IOApp.Simple {
         )
         _ <- Resource.eval(setupNotice(loginR))
         loops = List[IO[Unit]](
+          // 前の形式・前の鍵で保存した秘密の値を、今の鍵に書き直す（起動のときに 1 回）
+          Secrets.rewrap(xa, lock, box, settings),
           mail.loop,
           updates.loop,
           fed.loop,

@@ -161,10 +161,4 @@ class SecuritySpec extends munit.FunSuite {
     val enc = java.net.URLEncoder.encode(Jose.certPem(leaf), "UTF-8")
     assertEquals(ClientCerts.fromHeader(enc).map(ClientCerts.fingerprint), Right(ClientCerts.fingerprint(leaf)))
   }
-
-  test("SecretBox") {
-    val b = new SecretBox("0123456789abcdef")
-    assertEquals(b.decrypt(b.encrypt("秘密")), Some("秘密"))
-    assertEquals(new SecretBox("other-secret-0000").decrypt(b.encrypt("秘密")), None)
-  }
 }

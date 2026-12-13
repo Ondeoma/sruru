@@ -11,6 +11,7 @@ import sruru.core.*
 import sruru.db.*
 import sruru.saml.Saml
 import sruru.security.*
+import sbirds.auth.SecretBox
 import sruru.shared.*
 
 import java.time.Instant
@@ -1662,7 +1663,7 @@ final class AdminRoutes(dir: Directory,
       p.enabled,
       p.issuer,
       p.clientId,
-      box.decrypt(p.clientSecretEnc).exists(_.nonEmpty),
+      box.decrypt(p.clientSecretEnc, Secrets.clientSecret(p.id)).exists(_.nonEmpty),
       p.scopes,
       p.subjectClaim,
       p.jit,
@@ -1711,17 +1712,17 @@ final class AdminRoutes(dir: Directory,
         ))
       )
         .orElse(prevSync)
+      val id = prev.map(_.id).getOrElse(UUID.randomUUID())
       FederationProvider(
-        prev.map(_.id).getOrElse(UUID.randomUUID()),
+        id,
         r.slug,
         r.kind,
         r.name.trim,
         r.enabled,
         r.issuer.trim.stripSuffix("/"),
         r.clientId.trim,
-        r.clientSecret.filter(
-          _.nonEmpty
-        ).map(box.encrypt).orElse(prev.map(_.clientSecretEnc)).getOrElse(box.encrypt("")),
+        r.clientSecret.filter(_.nonEmpty).map(box.encrypt(_, Secrets.clientSecret(id)))
+          .orElse(prev.map(_.clientSecretEnc)).getOrElse(box.encrypt("", Secrets.clientSecret(id))),
         r.scopes,
         r.subjectClaim,
         r.jit,
@@ -1731,7 +1732,7 @@ final class AdminRoutes(dir: Directory,
         r.trustMfa,
         r.trustEmail,
         r.syncEnabled,
-        sync.map(j => box.encrypt(j.noSpaces)),
+        sync.map(j => box.encrypt(j.noSpaces, Secrets.syncConfig(id))),
         r.syncIntervalMin,
         prev.flatMap(_.lastSyncAt),
         prev.flatMap(_.lastSyncResult),

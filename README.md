@@ -111,7 +111,8 @@ java -cp 'dist/lib/*' sruru.app.Main
 |---|---|
 | `DATABASE_URL` / `DATABASE_USER` / `DATABASE_PASSWORD` | PostgreSQL。冗長構成では3台を並べて `targetServerType=primary` |
 | `PUBLIC_URL` | 公開 URL（既定のホスト名）。OIDC の issuer・SAML のエンティティ ID（`${PUBLIC_URL}/saml/metadata`）になる。`https://` なら Cookie に Secure が付く。ほかのホスト名は管理画面の「ドメイン」で足す（issuer・ポリシーはホスト名ごと。スキームは `PUBLIC_URL` と同じ） |
-| `APP_SECRET` | 署名鍵・外部 IdP のシークレット・TOTP の鍵の暗号化に使う16文字以上の値（全ノードで同じ。変えると保存済みの値を読めない） |
+| `APP_SECRET` | 署名鍵・外部 IdP のシークレット・TOTP の鍵の暗号化に使う32文字以上の乱数（全ノードで同じ。32文字未満では起動しない。入れ替えるときは `APP_SECRET_PREVIOUS` を使う） |
+| `APP_SECRET_PREVIOUS` | 前の `APP_SECRET`（カンマ区切りで複数可）。入れ替えのときだけ入れる。起動のときに保存済みの値を今の鍵で書き直すので、ログの `[secret-rewrap]` を確かめてから外す |
 | `STATIC_DIR` | ビルド済みの画面（`dist/static`） |
 | `HTTP_PORT` | 待ち受けるポート（既定 8080） |
 | `BIND_HOST` | 待ち受けるアドレス（既定 `0.0.0.0`。`HTTPS_PORT` の待ち受けも同じ） |

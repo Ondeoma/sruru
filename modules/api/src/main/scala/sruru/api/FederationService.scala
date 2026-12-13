@@ -10,6 +10,7 @@ import sruru.core.*
 import sruru.db.*
 import sruru.federation.*
 import sruru.security.*
+import sbirds.auth.SecretBox
 
 import java.time.Instant
 import java.util.UUID
@@ -45,7 +46,7 @@ final class FederationService(store: FederationStore,
     UpstreamConfig(
       p.issuer,
       p.clientId,
-      box.decrypt(p.clientSecretEnc).getOrElse(""),
+      box.decrypt(p.clientSecretEnc, Secrets.clientSecret(p.id)).getOrElse(""),
       callbackUrl(p.slug, base),
       p.scopes.split(' ').filter(_.nonEmpty).toList,
       p.subjectClaim,
@@ -187,7 +188,7 @@ final class FederationService(store: FederationStore,
   // ------------------------------------------------------------------ ディレクトリの同期
 
   def syncConfig(p: FederationProvider): Option[Json] =
-    p.syncConfigEnc.flatMap(box.decrypt).flatMap(s => io.circe.parser.parse(s).toOption)
+    p.syncConfigEnc.flatMap(box.decrypt(_, Secrets.syncConfig(p.id))).flatMap(s => io.circe.parser.parse(s).toOption)
 
   /** 同期する. 結果の文を返す（監査ログ・管理画面に出す）. */
   def sync(p: FederationProvider, actor: Option[User], c: ReqCtx): IO[String] =

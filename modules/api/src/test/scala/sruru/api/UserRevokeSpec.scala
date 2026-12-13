@@ -62,7 +62,7 @@ class UserRevokeSpec extends CatsEffectSuite {
     val apps = new AppStore(xa)
     val groups = new GroupStore(xa)
     val tokens = new TokenStore(xa)
-    val box = new SecretBox("sruru-test-secret-0123456789")
+    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val tag: String = UUID.randomUUID().toString.take(8)
 
     private val http: Client[IO] = Client.fromHttpApp(HttpApp[IO](req =>

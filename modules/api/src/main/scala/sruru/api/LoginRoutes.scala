@@ -12,6 +12,7 @@ import org.http4s.headers.{`Content-Type`, Location}
 import sruru.core.*
 import sruru.db.*
 import sruru.security.*
+import sbirds.auth.SecretBox
 import sruru.shared.*
 
 import java.util.UUID
@@ -380,8 +381,11 @@ final class LoginRoutes(login: LoginService,
     dir.users.adminCount.flatMap {
       case 0 if cfg.setupToken.isDefined => IO.pure(cfg.setupToken)
       case 0 =>
-        settings.putIfAbsent("setup", Json.obj("enc" -> box.encrypt(Crypto.randomToken(18)).asJson)) *>
-          settings.get("setup").map(_.flatMap(_.hcursor.get[String]("enc").toOption).flatMap(box.decrypt))
+        settings.putIfAbsent("setup", Json.obj("enc" -> box.encrypt(Crypto.randomToken(18), Secrets.setup).asJson)) *>
+          settings.get("setup").map(_.flatMap(_.hcursor.get[String]("enc").toOption).flatMap(box.decrypt(
+            _,
+            Secrets.setup
+          )))
       case _ => settings.delete("setup").as(None)
     }
 

@@ -54,7 +54,7 @@ class MagicLinkSpec extends CatsEffectSuite {
 
   private final class Env(val xa: doobie.Transactor[IO]) {
     private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    val box = new SecretBox("sruru-test-secret-0123456789")
+    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val users = new UserStore(xa)
     val sessions = new SessionStore(xa)
     val factors = new FactorStore(xa)
@@ -297,7 +297,7 @@ class MagicLinkSpec extends CatsEffectSuite {
       ac <- env.client()
       (app, oc) = ac
       u <- env.user()
-      d <- env.factors.addTotp(u.id, "認証アプリ", env.box.encrypt(Totp.newSecret()))
+      d <- env.factors.addTotp(u.id, "認証アプリ", id => env.box.encrypt(Totp.newSecret(), Secrets.totp(id)))
       _ <- env.factors.confirmTotp(d.id, 0)
       r <- magic.issueByClient(ctx, app, oc, req(u)).map(_.toOption.get)
       bs <- env.browser

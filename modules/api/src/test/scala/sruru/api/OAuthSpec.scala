@@ -73,7 +73,7 @@ class OAuthSpec extends CatsEffectSuite {
   /** Main と同じ組み立て（外部への HTTP は使わない）. */
   private final class Env(xa: doobie.Transactor[IO]) {
     private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    private val box = new SecretBox("sruru-test-secret-0123456789")
+    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val users = new UserStore(xa)
     private val groups = new GroupStore(xa)
     val sessions = new SessionStore(xa)

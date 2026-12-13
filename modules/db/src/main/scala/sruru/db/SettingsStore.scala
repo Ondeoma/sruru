@@ -28,6 +28,12 @@ final class SettingsStore(xa: Transactor[IO]) extends TxStore(xa) {
 
   def delete(key: String): IO[Unit] = tx(sql"delete from settings where key = $key".update.run.void)
 
+  /** 今の値が expected のときだけ next に変える（読んだあとにほかで変わっていたら触らない）. 変えたら true. */
+  def replace(key: String, expected: Json, next: Json): IO[Boolean] = tx(
+    sql"update settings set value = $next, updated_at = now() where key = $key and value = $expected".update.run.map(_ >
+      0)
+  )
+
   // ------------------------------------------------------------------ ロゴ
 
   def addLogo(data: Array[Byte], contentType: String): IO[UUID] = {

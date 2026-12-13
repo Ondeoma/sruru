@@ -88,10 +88,12 @@ final class FactorStore(xa: Transactor[IO]) extends TxStore(xa) {
   def totp(id: UUID): IO[Option[TotpDevice]] =
     tx((fr"select" ++ totpCols ++ fr"from mfa_totp where id = $id").query[TotpDevice].option)
 
-  def addTotp(userId: UUID, name: String, secretEnc: String): IO[TotpDevice] = {
-    val d = TotpDevice(UUID.randomUUID(), userId, name, secretEnc, false, 0, Instant.now())
+  /** 認証アプリを足す. 鍵は、決めた ID を文脈にして暗号化する（seal: ID → 暗号文）. */
+  def addTotp(userId: UUID, name: String, seal: UUID => String): IO[TotpDevice] = {
+    val id = UUID.randomUUID()
+    val d = TotpDevice(id, userId, name, seal(id), false, 0, Instant.now())
     tx(
-      sql"insert into mfa_totp (id, user_id, name, secret_enc) values (${d.id}, $userId, $name, $secretEnc)".update.run
+      sql"insert into mfa_totp (id, user_id, name, secret_enc) values (${d.id}, $userId, $name, ${d.secretEnc})".update.run
     ).as(d)
   }
 

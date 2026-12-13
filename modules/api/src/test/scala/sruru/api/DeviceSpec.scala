@@ -51,7 +51,7 @@ class DeviceSpec extends CatsEffectSuite {
   /** Main と同じ組み立て（外部への HTTP は使わない）. app は、要求ごとにドメインを決めるミドルウェアを通したもの. */
   private final class Env(val xa: doobie.Transactor[IO]) {
     private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    private val box = new SecretBox("sruru-test-secret-0123456789")
+    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val users = new UserStore(xa)
     val sessions = new SessionStore(xa)
     val tokens = new TokenStore(xa)
