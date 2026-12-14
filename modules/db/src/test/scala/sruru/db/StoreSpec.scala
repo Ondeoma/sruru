@@ -1,37 +1,15 @@
 package sruru.db
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
 import io.circe.Json
-import munit.CatsEffectSuite
 
 import java.time.Instant
 import java.util.UUID
 
 /** DB を使うテスト. TEST_DATABASE_URL がなければ飛ばす（例: jdbc:postgresql://localhost:54360/sruru_test）. */
-class StoreSpec extends CatsEffectSuite {
-
-  private val cfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    cfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if cfg.isDefined then List(xaFixture) else Nil
-
-  private def withDb(name: String)(body: doobie.Transactor[IO] => IO[Unit]): Unit =
-    test(name)(if cfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(xaFixture()))
+class StoreSpec extends DbSuite {
 
   private def user(xa: doobie.Transactor[IO]): IO[sruru.core.User] =
     new UserStore(xa).create(NewUser("t-" + UUID.randomUUID().toString.take(8), None, "テスト")).map(_.toOption.get)

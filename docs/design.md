@@ -232,6 +232,7 @@
   それ以外には `urn:sbirds:event:user-revoked`（`reason`: `disabled`・`access_removed`・`consent_revoked`・`deleted`. `claims` なし）。
   消した人には、積んだときに控えた `sub` で `deleted` を送る。
 - **送り直し**: 2xx 以外・つながらないときは、30 秒から倍々（最大 1 時間）で 10 回まで送り直す。超えたら、次に変わるまで送らない。
+- **落ちているアプリへの一時停止**（`app_notify_health`）: アプリへの送信が 5 回続けて失敗したら、そのアプリへは 1 分送らない。期限が来たら 1 件だけ試し、また失敗したら止める間を倍にする（最大 1 時間）。送れたら元に戻す。止めている間の送信待ちは、送り直しの回数を数えずに期限まで後ろへずらす。止めたときはログに `SRURU-9205` を出す。管理画面のアプリの設定（`GET /api/admin/apps/{id}/notify`）で状態が分かり、「すぐ再開する」（`POST /api/admin/apps/{id}/notify/resume`）で止めるのをやめ、送り直しの上限に達した分も含めてすぐ送る。
   送れたら消す。アプリが無効・知らせる先がなくなったら、送らずに消す。
 - **照らし合わせ**: `POST /api/directory/status`（`DirectoryRoutes`）は、sub をクライアントの subMode で解き（候補を読んで `Claims.sub` と比べる）、
   `UserAccess.checkMany` で所属・同意をまとめて読んで、`active`・`revoked`（理由）・`unknown` を返す。

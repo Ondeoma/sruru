@@ -33,14 +33,10 @@ def rules = Store.config.mapC(_.map(_.passwordRules).getOrElse(Nil))
       <form @submit.prevent="save(s)">
         <label class="field"><span>新しいパスワード</span><input type="password" v-model="s.next" autocomplete="new-password" v-focus></label>
         <label class="field"><span>新しいパスワード（確認）</span><input type="password" v-model="s.next2" autocomplete="new-password"></label>
-        <ul v-if="rules.mapC(_.nonEmpty)" class="rules small muted"><li v-for="r in rules">{{ r }}</li></ul>
+        <PasswordRules :rules="rules.v" />
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
         <button type="submit" class="primary block" :disabled="s.busy">変更する</button>
       </form>
     </template>
   </PublicCard>
 </template>
-
-<style scoped>
-.rules { margin: 0 0 .8rem; padding-left: 1.2rem; }
-</style>

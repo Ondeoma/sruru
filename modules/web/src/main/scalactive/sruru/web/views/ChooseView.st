@@ -54,7 +54,6 @@ def app(s: State) = s.req.mapC(_.map(_.app).toList)
 <style scoped>
 .app-head { display: flex; flex-direction: column; align-items: center; gap: .4rem; margin-bottom: 1rem; }
 .acct { justify-content: flex-start; gap: .7rem; padding: .55rem .8rem; width: 100%; white-space: normal; }
-.left { text-align: left; }
 .nm { font-weight: 600; }
 .plus { width: 34px; height: 34px; border-radius: 50%; border: 1px dashed var(--line); display: inline-flex; align-items: center; justify-content: center; }
 </style>

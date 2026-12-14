@@ -15,7 +15,3 @@ def message: String = Api.param("message").getOrElse("エラーが起きまし�
     <a href="/" class="btn block">ポータルへ</a>
   </PublicCard>
 </template>
-
-<style scoped>
-.msg { white-space: pre-wrap; }
-</style>

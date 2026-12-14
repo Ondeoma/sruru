@@ -7,6 +7,7 @@ import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
 
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -15,11 +16,28 @@ import java.util.UUID
  */
 final case class PendingUserUpdate(appId: UUID, userId: UUID, attempts: Int, domain: String, sub: Option[String] = None)
 
+/**
+ * アプリへの知らせの調子（app_notify_health）. failures: 続けて失敗した回数. pausedUntil: この時刻まで送らない.
+ * pending: 送信待ちの件数（送り直しの上限に達して止まっているものを含む）.
+ */
+final case class NotifyHealth(failures: Int,
+                              pausedUntil: Option[Instant],
+                              lastError: Option[String],
+                              lastFailureAt: Option[Instant],
+                              pending: Int = 0)
+
 /** 利用者の情報が変わった・使えなくなったことの、アプリへの知らせの送信待ち（user_update_outbox）. */
 final class UserUpdateStore(xa: Transactor[IO]) extends TxStore(xa) {
 
-  /** 送る時刻になった知らせを1件ずつ send で送る（ほかのノードとは重ならない）. 送れた・送らないものは消す. */
-  def process(limit: Int)(send: PendingUserUpdate => IO[OutboxResult]): IO[Int] =
+  /**
+   * 送る時刻になった知らせを1件ずつ send で送る（ほかのノードとは重ならない）. 送れた・送らないものは消す.
+   * 止めているアプリ（続けて失敗したアプリ）の分は送らずに、止める期限まで後ろへずらす（送り直しの回数は数えない）.
+   * 送った結果はアプリの調子に数え、止め始めたら onPause に知らせる.
+   */
+  def process(limit: Int,
+              onPause: (UUID, NotifyHealth) => IO[Unit] =
+                (_, _) => IO.unit)(send: PendingUserUpdate => IO[OutboxResult])
+    : IO[Int] =
     processEach(
       // ホスト名は積んだときに控えたもの. 控えの無い分（控える前の版で積んだ分）は利用の記録から.
       // それも分からなければ、ほかの人がそのアプリをいちばん多く使ったホスト名にする
@@ -33,25 +51,101 @@ final class UserUpdateStore(xa: Transactor[IO]) extends TxStore(xa) {
             from user_update_outbox o
               left join app_usage u on u.user_id = o.user_id and u.app_id = o.app_id
             where o.next_at <= now() and o.attempts < ${UserUpdateStore.MaxAttempts}
+              and not exists (select 1 from app_notify_health h where h.app_id = o.app_id and h.paused_until > now())
             order by o.next_at limit $limit for update of o skip locked""".query[PendingUserUpdate].to[List]
-    )(send) {
-      (p, r) =>
-        r match {
-          case OutboxResult.Sent | OutboxResult.Skip(_) =>
-            sql"delete from user_update_outbox where app_id = ${p.appId} and user_id = ${p.userId}".update.run
+    )(p =>
+      paused(p.appId).ifM(
+        IO.pure(None),
+        send(p).flatTap {
+          case OutboxResult.Sent => succeeded(p.appId)
           case OutboxResult.Retry(e) =>
-            val secs = Outbox.backoffSeconds(p.attempts)
-            sql"""update user_update_outbox set attempts = attempts + 1, error = ${e.take(500)},
-                    next_at = now() + make_interval(secs => $secs)
+            failed(p.appId, e).flatMap(h => IO.whenA(h.pausedUntil.isDefined)(onPause(p.appId, h)))
+          case OutboxResult.Skip(_) => IO.unit
+        }.map(Some(_))
+      )
+    ) {
+      (p, res) =>
+        res match {
+          // 止めている間は、期限まで後ろへずらす
+          case None =>
+            sql"""update user_update_outbox set next_at = coalesce(
+                    (select h.paused_until from app_notify_health h where h.app_id = ${p.appId}), now() + interval '30 seconds')
                   where app_id = ${p.appId} and user_id = ${p.userId}""".update.run
+          case Some(r) => record(p, r)
         }
     }
+
+  private def record(p: PendingUserUpdate, r: OutboxResult): ConnectionIO[Int] =
+    r match {
+      case OutboxResult.Sent | OutboxResult.Skip(_) =>
+        sql"delete from user_update_outbox where app_id = ${p.appId} and user_id = ${p.userId}".update.run
+      case OutboxResult.Retry(e) =>
+        val secs = Outbox.backoffSeconds(p.attempts)
+        sql"""update user_update_outbox set attempts = attempts + 1, error = ${e.take(500)},
+                    next_at = now() + make_interval(secs => $secs)
+                  where app_id = ${p.appId} and user_id = ${p.userId}""".update.run
+    }
+
+  /** このアプリへの知らせを止めているか. */
+  def paused(appId: UUID): IO[Boolean] =
+    tx(sql"select exists (select 1 from app_notify_health where app_id = $appId and paused_until > now())".query[
+      Boolean
+    ].unique)
+
+  /** 送れた: 続けての失敗を数え直し、止めるのをやめる. */
+  def succeeded(appId: UUID): IO[Unit] =
+    tx(sql"""update app_notify_health set failures = 0, paused_until = null, updated_at = now()
+             where app_id = $appId and (failures > 0 or paused_until is not null)""".update.run).void
+
+  /** 送れなかった: 続けての失敗を数え、上限に達したら間を延ばしながら止める（止めたら pausedUntil が入る）. */
+  def failed(appId: UUID, error: String): IO[NotifyHealth] =
+    tx(
+      for {
+        prev <- sql"select failures from app_notify_health where app_id = $appId for update".query[Int].option
+        n = prev.getOrElse(0) + 1
+        secs = UserUpdateStore.pauseSeconds(n)
+        h <-
+          sql"""insert into app_notify_health (app_id, failures, paused_until, last_error, last_failure_at, updated_at)
+                   values ($appId, $n, case when $secs > 0 then now() + make_interval(secs => $secs) end,
+                     ${error.take(500)}, now(), now())
+                   on conflict (app_id) do update set failures = excluded.failures, paused_until = excluded.paused_until,
+                     last_error = excluded.last_error, last_failure_at = excluded.last_failure_at, updated_at = now()
+                   returning failures, paused_until, last_error, last_failure_at, 0""".query[NotifyHealth].unique
+      } yield h
+    )
+
+  /** アプリへの知らせの調子と、送信待ちの件数（管理画面）. */
+  def health(appId: UUID): IO[NotifyHealth] =
+    tx(
+      (
+        sql"""select failures, paused_until, last_error, last_failure_at from app_notify_health
+              where app_id = $appId""".query[(Int, Option[Instant], Option[String], Option[Instant])].option,
+        sql"select count(*) from user_update_outbox where app_id = $appId".query[Int].unique
+      ).mapN((h, n) =>
+        h.fold(NotifyHealth(0, None, None, None, n))((f, p, e, at) => NotifyHealth(f, p, e, at, n))
+      )
+    )
+
+  /** すぐ再開する: 止めるのをやめ、続けての失敗を数え直し、送信待ち（送り直しの上限に達したものも）をすぐ送る. */
+  def resume(appId: UUID): IO[Unit] =
+    tx(
+      sql"""update app_notify_health set failures = 0, paused_until = null, updated_at = now()
+            where app_id = $appId""".update.run *>
+        sql"""update user_update_outbox set attempts = 0, next_at = now() where app_id = $appId""".update.run
+    ).void
 }
 
 object UserUpdateStore {
 
   /** 送り直す回数の上限（間は 30 秒から倍々で最大 1 時間. 10 回でおよそ 5 時間）. 超えたら、次に変わるまで送らない */
   val MaxAttempts = 10
+
+  /** アプリへの送信が、この回数続けて失敗したら、そのアプリへの知らせを一時的に止める. */
+  val PauseAfter = 5
+
+  /** 続けて n 回失敗したときに止める秒数（PauseAfter 回目で 1 分. 以後、失敗のたびに倍にして最大 1 時間. 0 は止めない）. */
+  def pauseSeconds(n: Int): Int =
+    if n < PauseAfter then 0 else math.min(3600, 60 * (1 << math.min(n - PauseAfter, 6)))
 
   /** その利用者たちが使っていて、知らせる先のあるアプリへの知らせを積む（同じ取引の中で. ユーザーの保存と一緒に）. */
   def enqueue(userIds: List[UUID]): ConnectionIO[Int] =

@@ -5,10 +5,8 @@ import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.client.Client
-import org.http4s.dsl.io.*
 import sruru.core.*
 import sruru.db.*
 import sruru.security.*
@@ -20,29 +18,9 @@ import java.util.UUID
  * 利用者の情報が変わったら、使っているアプリへ署名した JWT で知らせる（UserUpdateNotifier）.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class UserUpdateSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class UserUpdateSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
-
-  private def withDb(name: String)(body: doobie.Transactor[IO] => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(xaFixture()))
 
   /** 受け取った本文を控え、status を返す（送り先のアプリの代わり）. */
   private def receiver(got: Ref[IO, List[UrlForm]], status: Ref[IO, Status]): Client[IO] =
@@ -50,15 +28,15 @@ class UserUpdateSpec extends CatsEffectSuite {
       req.as[UrlForm].flatMap(f => got.update(_ :+ f)) *> status.get.map(Response[IO](_))
     ))
 
-  withDb("名前・属性・確認済みのアドレスが変わったら、使っているアプリへ知らせ、届かなければ送り直す") { xa =>
+  /** 知らせを送る側の組み立て（送り先は http）. */
+  private final class Rig(xa: doobie.Transactor[IO], http: Client[IO]) {
     val users = new UserStore(xa)
     val apps = new AppStore(xa)
-    val tokens = new TokenStore(xa)
-    val sessions = new SessionStore(xa)
-    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
+    val store = new UserUpdateStore(xa)
+    private val tokens = new TokenStore(xa)
+    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
     val tag = UUID.randomUUID().toString.take(8)
-    val key = "nick_" + tag
-    val now = Instant.now()
+    private val now = Instant.now()
     val app =
       Application(UUID.randomUUID(), s"rp-$tag", "RP", "", "oidc", true, None, false, None, false, Nil, false, now, now)
     val client = OidcClientConfig(
@@ -79,26 +57,41 @@ class UserUpdateSpec extends CatsEffectSuite {
       None,
       userUpdateUri = Some("https://rp.example.com/user-updated")
     )
+
+    /** 知らせを送るもの（と、署名を確かめる鍵）. */
+    def notifier: IO[(UserUpdateNotifier, KeyService)] =
+      for {
+        policies <- PolicyService.create(new SettingsStore(xa))
+        keys <- KeyService.create(tokens, box, "sruru")
+        _ <- keys.ensure
+        domains <- Domains.create(new DomainStore(xa), policies, cfg)
+        dir = new Directory(
+          users,
+          new GroupStore(xa),
+          new FactorStore(xa),
+          new SessionStore(xa),
+          tokens,
+          policies,
+          new LogoutNotifier(apps, tokens, keys, http, cfg),
+          cfg
+        )
+      } yield (new UserUpdateNotifier(store, users, apps, dir, new Claims(dir, apps), domains, keys, http, cfg), keys)
+  }
+
+  withDb("名前・属性・確認済みのアドレスが変わったら、使っているアプリへ知らせ、届かなければ送り直す") { xa =>
     for {
       got <- Ref.of[IO, List[UrlForm]](Nil)
       status <- Ref.of[IO, Status](Status.InternalServerError)
-      http = receiver(got, status)
-      policies <- PolicyService.create(new SettingsStore(xa))
-      keys <- KeyService.create(tokens, box, "sruru")
-      _ <- keys.ensure
-      domains <- Domains.create(new DomainStore(xa), policies, cfg)
-      dir = new Directory(
-        users,
-        new GroupStore(xa),
-        new FactorStore(xa),
-        sessions,
-        tokens,
-        policies,
-        new LogoutNotifier(apps, tokens, keys, http, cfg),
-        cfg
-      )
-      store = new UserUpdateStore(xa)
-      notifier = new UserUpdateNotifier(store, users, apps, dir, new Claims(dir, apps), domains, keys, http, cfg)
+      rig = new Rig(xa, receiver(got, status))
+      users = rig.users
+      apps = rig.apps
+      store = rig.store
+      app = rig.app
+      client = rig.client
+      tag = rig.tag
+      key = "nick_" + tag
+      nk <- rig.notifier
+      (notifier, keys) = nk
       _ <- apps.create(app, Some(client), None)
       _ <- apps.setMappings(
         app.id,
@@ -184,6 +177,72 @@ class UserUpdateSpec extends CatsEffectSuite {
       _ <- apps.delete(app.id)
       _ <- users.delete(other.id)
       _ <- users.delete(u0.id)
+    } yield ()
+  }
+
+  test("続けて失敗したときに止める秒数: PauseAfter 回目で 1 分、以後は倍にして最大 1 時間") {
+    val n = UserUpdateStore.PauseAfter
+    assertEquals(UserUpdateStore.pauseSeconds(n - 1), 0)
+    assertEquals((n to n + 7).toList.map(UserUpdateStore.pauseSeconds), List(60, 120, 240, 480, 960, 1920, 3600, 3600))
+    assertEquals(UserUpdateStore.pauseSeconds(100), 3600)
+  }
+
+  withDb("続けて失敗したアプリへは一時的に送らず（回数も数えない）、すぐ再開でき、送れたら元に戻る") { xa =>
+    import doobie.implicits.*
+    import doobie.postgres.implicits.*
+    def attempts(appId: UUID): IO[List[Int]] =
+      sql"select attempts from user_update_outbox where app_id = $appId order by attempts desc".query[Int].to[List]
+        .transact(xa)
+    for {
+      got <- Ref.of[IO, List[UrlForm]](Nil)
+      status <- Ref.of[IO, Status](Status.ServiceUnavailable)
+      rig = new Rig(xa, receiver(got, status))
+      nk <- rig.notifier
+      notifier = nk._1
+      _ <- rig.apps.create(rig.app, Some(rig.client), None)
+      us <- (1 to 8).toList.traverse(i =>
+        rig.users.create(sruru.db.NewUser(s"brk-$i-${rig.tag}", None, s"止め $i")).map(_.toOption.get)
+      )
+      _ <- us.traverse_(u => rig.apps.touchUsage(u.id, rig.app.id, ""))
+      _ <- UserUpdateStore.enqueueAppUsers(rig.app.id).transact(xa)
+      pauses <- Ref.of[IO, List[NotifyHealth]](Nil)
+      before <- IO.realTimeInstant
+      _ <- rig.store.process(1000, (id, h) => pauses.update(_ :+ h).whenA(id == rig.app.id))(notifier.send)
+
+      // 5 回続けて失敗したら止め、残りの 3 件は送らずに期限まで後ろへずらす（送り直しの回数は数えない）
+      a1 <- attempts(rig.app.id)
+      _ = assertEquals(a1, List.fill(UserUpdateStore.PauseAfter)(1) ++ List.fill(8 - UserUpdateStore.PauseAfter)(0))
+      ps <- pauses.get
+      _ = assertEquals(ps.map(_.failures), List(UserUpdateStore.PauseAfter))
+      _ = assert(ps.head.pausedUntil.exists(t => t.isAfter(before.plusSeconds(50))), ps)
+      h1 <- rig.store.health(rig.app.id)
+      _ = assertEquals((h1.failures, h1.pending, h1.lastError), (UserUpdateStore.PauseAfter, 8, Some("HTTP 503")))
+      paused <- rig.store.paused(rig.app.id)
+      _ = assert(paused)
+
+      // 止めている間は、送る時刻になっても送らない
+      _ <- sql"update user_update_outbox set next_at = now() where app_id = ${rig.app.id}".update.run.transact(xa)
+      _ <- rig.store.process(1000)(notifier.send)
+      a2 <- attempts(rig.app.id)
+      _ = assertEquals(a2, a1)
+
+      // すぐ再開する: 止めるのをやめ、回数を戻してすぐ送る. 送れたら送信待ちは無くなり、失敗の数も 0
+      _ <- rig.store.resume(rig.app.id)
+      h2 <- rig.store.health(rig.app.id)
+      _ = assertEquals((h2.failures, h2.pausedUntil), (0, None))
+      _ <- status.set(Status.NoContent)
+      _ <- rig.store.process(1000)(notifier.send)
+      h3 <- rig.store.health(rig.app.id)
+      _ = assertEquals((h3.failures, h3.pausedUntil, h3.pending), (0, None, 0))
+
+      // 止める前に送れたら、続けての失敗は数え直す（4 回失敗 → 送れた → また 4 回失敗しても止めない）
+      _ <- (1 to UserUpdateStore.PauseAfter - 1).toList.traverse_(_ => rig.store.failed(rig.app.id, "x"))
+      _ <- rig.store.succeeded(rig.app.id)
+      h4 <- (1 to UserUpdateStore.PauseAfter - 1).toList.traverse(_ => rig.store.failed(rig.app.id, "x")).map(_.last)
+      _ = assertEquals((h4.failures, h4.pausedUntil), (UserUpdateStore.PauseAfter - 1, None))
+
+      _ <- rig.apps.delete(rig.app.id)
+      _ <- us.traverse_(u => rig.users.delete(u.id))
     } yield ()
   }
 

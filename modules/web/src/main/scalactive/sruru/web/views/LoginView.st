@@ -202,7 +202,7 @@ def codeLabel(s: State) = s.method.mapC {
         <label class="field"><span>メールアドレス</span><input type="email" v-model="s.regEmail" autocomplete="email"></label>
         <AttrFields v-if="s.attrs.v.nonEmpty" :fields="s.attrs.v" :single="true" />
         <label class="field"><span>パスワード</span><input type="password" v-model="s.password" autocomplete="new-password"></label>
-        <ul v-if="rules(s).mapC(_.nonEmpty)" class="rules small muted"><li v-for="r in rules(s)">{{ r }}</li></ul>
+        <PasswordRules :rules="rules(s).v" />
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
         <button type="submit" class="primary block" :disabled="s.busy">アカウントを作る</button>
       </form>
@@ -263,7 +263,7 @@ def codeLabel(s: State) = s.method.mapC {
       <form @submit.prevent="changePassword(s)">
         <label class="field"><span>新しいパスワード</span><input type="password" v-model="s.next" autocomplete="new-password" v-focus></label>
         <label class="field"><span>新しいパスワード（確認）</span><input type="password" v-model="s.next2" autocomplete="new-password"></label>
-        <ul v-if="rules(s).mapC(_.nonEmpty)" class="rules small muted"><li v-for="r in rules(s)">{{ r }}</li></ul>
+        <PasswordRules :rules="rules(s).v" />
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
         <button type="submit" class="primary block" :disabled="s.busy">変更して続ける</button>
       </form>
@@ -299,6 +299,4 @@ def codeLabel(s: State) = s.method.mapC {
 .center { text-align: center; }
 .reg { margin-top: 1rem; }
 .alt { margin-top: 1rem; align-items: center; }
-.msg { white-space: pre-wrap; }
-.rules { margin: 0 0 .8rem; padding-left: 1.2rem; }
 </style>

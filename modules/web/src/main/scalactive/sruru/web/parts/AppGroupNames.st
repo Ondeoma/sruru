@@ -88,7 +88,6 @@ def rowClass(s: State, x: AppGroupNameDto): String = if (s.group.v == x.groupId.
 
 <style scoped>
 .add { align-items: flex-end; gap: .6rem; }
-.right-cell { text-align: right; }
 .logo-cell img { max-height: 24px; max-width: 60px; }
 tr.selected td { background: var(--accent-weak); }
 </style>

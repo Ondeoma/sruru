@@ -40,16 +40,16 @@ final class SamlRoutes(apps: AppStore,
 
   private def getSamlSso(req: Request[IO]): IO[Response[IO]] =
     Saml.redirectParams(rawQuery(req)) match {
-      case Left(e) => gate.errorPage(s"SAML の要求を読めません: $e")
+      case Left(e) => gate.errorPage(ErrorCode.SamlRequestUnreadable, e)
       case Right(ps) =>
-        ps.get("SAMLRequest").fold(gate.errorPage("SAMLRequest がありません"))(p =>
+        ps.get("SAMLRequest").fold(gate.errorPage(ErrorCode.SamlRequestMissing))(p =>
           here(sso(req, Saml.decodeRedirect(p), ps.get("RelayState"), Some(rawQuery(req))))
         )
     }
 
   private def postSamlSso(req: Request[IO]): IO[Response[IO]] =
     req.as[UrlForm].flatMap(f =>
-      withCookie(req, f)(f.getFirst("SAMLRequest").fold(gate.errorPage("SAMLRequest がありません"))(p =>
+      withCookie(req, f)(f.getFirst("SAMLRequest").fold(gate.errorPage(ErrorCode.SamlRequestMissing))(p =>
         here(sso(req, Saml.decodePost(p), f.getFirst("RelayState"), None))
       ))
     )
@@ -59,7 +59,7 @@ final class SamlRoutes(apps: AppStore,
 
   private def getSamlSlo(req: Request[IO]): IO[Response[IO]] =
     Saml.redirectParams(rawQuery(req)) match {
-      case Left(e) => gate.errorPage(s"SAML のログアウトの要求を読めません: $e")
+      case Left(e) => gate.errorPage(ErrorCode.SamlLogoutUnreadable, e)
       case Right(ps) =>
         ps.get("SAMLRequest").fold(gate.redirect("/logged-out"))(p =>
           here(slo(req, Saml.decodeRedirect(p), ps.get("RelayState"), Some(rawQuery(req))))
@@ -119,10 +119,10 @@ final class SamlRoutes(apps: AppStore,
                   relay: Option[String],
                   redirectQuery: Option[String])(using h: Here): IO[Response[IO]] =
     xml.flatMap(Saml.parseAuthnRequest) match {
-      case Left(e) => gate.errorPage(s"SAML の要求を読めません: $e")
+      case Left(e) => gate.errorPage(ErrorCode.SamlRequestUnreadable, e)
       case Right(ar) =>
         apps.byEntityId(ar.issuer).flatMap {
-          case None => gate.errorPage(s"SAML のサービス（${ar.issuer}）が登録されていません")
+          case None => gate.errorPageAs(ErrorCode.SamlServiceUnknown, s"SAML のサービス（${ar.issuer}）が登録されていません", ar.issuer)
           case Some((app, s)) =>
             val sigOk: Either[String, Unit] =
               if !s.wantSignedRequests then Right(())
@@ -133,11 +133,11 @@ final class SamlRoutes(apps: AppStore,
                     case None => xml.flatMap(x => Saml.verifyPostSignature(x, c))
                   }
                 )
-            if sigOk.isLeft then gate.errorPage(s"SAML の要求の署名を確かめられません: ${sigOk.left.toOption.get}")
-            else if ar.acsUrl.exists(_ != s.acsUrl) then gate.errorPage("ACS の URL が登録されたものと違います")
-            else if ar.destination.exists(_ != ssoUrl) then gate.errorPage("SAML の要求の宛先（Destination）がこの IdP ではありません")
+            if sigOk.isLeft then gate.errorPage(ErrorCode.SamlSignatureInvalid, sigOk.left.toOption.get)
+            else if ar.acsUrl.exists(_ != s.acsUrl) then gate.errorPage(ErrorCode.SamlAcsMismatch)
+            else if ar.destination.exists(_ != ssoUrl) then gate.errorPage(ErrorCode.SamlDestinationMismatch)
             else if !fresh(ar.issueInstant) then
-              gate.errorPage("SAML の要求の発行時刻が古すぎるか、未来です（時計のずれを確かめてください）")
+              gate.errorPage(ErrorCode.SamlRequestStale)
             else {
               val params = Json.obj(
                 "requestId" -> ar.id.asJson,
@@ -166,7 +166,7 @@ final class SamlRoutes(apps: AppStore,
         ).flatMap(
           resumeHere(req, _)
         )
-      case _ => gate.errorPage("SAML のアプリケーションが見つかりません")
+      case _ => gate.errorPage(ErrorCode.SamlAppNotFound)
     }
 
   /** ログインの後に、署名したアサーションを SP へ POST する. */
@@ -202,7 +202,7 @@ final class SamlRoutes(apps: AppStore,
           case Gate.Interact(_, _) if passive =>
             errorToSp(Saml.StatusResponder, Some("urn:oasis:names:tc:SAML:2.0:status:NoPassive"), "ログインが必要です")
           case Gate.Interact(path, _) => gate.redirect(path)
-          case Gate.Deny(_, msg) => tokens.deleteRequest(r.id) *> gate.errorPage(msg)
+          case d: Gate.Deny => tokens.deleteRequest(r.id) *> gate.errorPage(d)
           // スパン・メトリクスには SAML の応答（アサーション）・NameID を載せない
           case Gate.Proceed(_, login, u, m) => sbirds.observe.Telemetry.span("saml.assertion", "app" -> app.slug)(
               for {
@@ -215,7 +215,7 @@ final class SamlRoutes(apps: AppStore,
                 c <- auth.reqCtx(req)
                 res <-
                   if nid.isEmpty then
-                    tokens.deleteRequest(r.id) *> gate.errorPage("NameID の値がありません（メールアドレスなどが未登録です）。管理者に連絡してください")
+                    tokens.deleteRequest(r.id) *> gate.errorPage(ErrorCode.SamlNameIdMissing)
                   else {
                     val classRef = if login.amr.contains(Amr.Swk) then "urn:oasis:names:tc:SAML:2.0:ac:classes:X509"
                     else if Amr.isMulti(login.amr) then "urn:oasis:names:tc:SAML:2.0:ac:classes:MobileTwoFactorContract"
@@ -257,7 +257,7 @@ final class SamlRoutes(apps: AppStore,
               } yield res
             )
         }
-      case _ => gate.errorPage("アプリケーションが見つかりません")
+      case _ => gate.errorPage(ErrorCode.AppNotFound)
     }
   }
 
@@ -268,10 +268,10 @@ final class SamlRoutes(apps: AppStore,
                   relay: Option[String],
                   redirectQuery: Option[String])(using h: Here): IO[Response[IO]] =
     xml.flatMap(Saml.parseLogoutRequest) match {
-      case Left(e) => gate.errorPage(s"SAML のログアウトの要求を読めません: $e")
+      case Left(e) => gate.errorPage(ErrorCode.SamlLogoutUnreadable, e)
       case Right(lr) =>
         apps.byEntityId(lr.issuer).flatMap {
-          case None => gate.errorPage("SAML のサービスが登録されていません")
+          case None => gate.errorPage(ErrorCode.SamlServiceUnknown)
           case Some((app, s)) =>
             val sigOk = if !s.wantSignedRequests then Right(())
             else
@@ -281,9 +281,9 @@ final class SamlRoutes(apps: AppStore,
                   case None => xml.flatMap(x => Saml.verifyPostSignature(x, c))
                 }
               )
-            if sigOk.isLeft then gate.errorPage("ログアウトの要求の署名を確かめられません")
-            else if lr.destination.exists(_ != sloUrl) then gate.errorPage("ログアウトの要求の宛先（Destination）がこの IdP ではありません")
-            else if !fresh(lr.issueInstant) then gate.errorPage("ログアウトの要求の発行時刻が古すぎるか、未来です")
+            if sigOk.isLeft then gate.errorPage(ErrorCode.SamlLogoutSignatureInvalid)
+            else if lr.destination.exists(_ != sloUrl) then gate.errorPage(ErrorCode.SamlLogoutDestinationMismatch)
+            else if !fresh(lr.issueInstant) then gate.errorPage(ErrorCode.SamlLogoutStale)
             else
               for {
                 c <- auth.reqCtx(req)

@@ -100,10 +100,11 @@ final class OAuthRoutes(store: OAuthStore, dir: Directory, val auth: SessionAuth
     IO.pure(sbirds.http.HttpParts.html(html, status, Some(Csp), noStore = true))
   }
 
-  private def errorPage(msg: String): IO[Response[IO]] =
-    page(
+  /** 連携できない画面（文言はコードの文言）. ログにはコードを出す. */
+  private def errorPage(code: ErrorCode): IO[Response[IO]] =
+    sbirds.observe.Log.report(code) *> page(
       "連携できません",
-      s"""<h1>連携できません</h1><p>${Html.escape(msg)}</p><p class="muted">連携元のサービスの設定を確かめてください。</p>""",
+      s"""<h1>連携できません</h1><p>${Html.escape(code.message)}</p><p class="muted">連携元のサービスの設定を確かめてください。</p>""",
       Status.BadRequest
     )
 
@@ -133,8 +134,8 @@ final class OAuthRoutes(store: OAuthStore, dir: Directory, val auth: SessionAuth
   /** 認可の要求の確認. client_id・redirect_uri が正しくなければ（戻し先を信用できないので）リダイレクトせずに 400 の画面. */
   private def validate(p: String => Option[String]): Either[IO[Response[IO]], AuthzReq] =
     (p("client_id").flatMap(client), p("redirect_uri")) match {
-      case (None, _) => Left(errorPage("登録されていないクライアントです（client_id）"))
-      case (Some(c), r) if !r.contains(c.redirectUri) => Left(errorPage("戻り先（redirect_uri）が登録されたものと一致しません"))
+      case (None, _) => Left(errorPage(ErrorCode.OAuthClientUnknown))
+      case (Some(c), r) if !r.contains(c.redirectUri) => Left(errorPage(ErrorCode.OAuthRedirectMismatch))
       case (Some(c), _) =>
         val state = p("state")
         def fail(e: String, d: String) =
@@ -249,7 +250,7 @@ final class OAuthRoutes(store: OAuthStore, dir: Directory, val auth: SessionAuth
 
   private def authorizeDecision(req: Request[IO]): IO[Response[IO]] =
     req.as[UrlForm].attempt.flatMap {
-      case Left(_) => errorPage("要求が正しくありません")
+      case Left(_) => errorPage(ErrorCode.AuthRequestInvalid)
       case Right(u) =>
         val p = (k: String) => u.getFirst(k).map(_.trim).filter(_.nonEmpty)
         validate(p) match {
@@ -259,8 +260,8 @@ final class OAuthRoutes(store: OAuthStore, dir: Directory, val auth: SessionAuth
               p("csrf").exists(v => Crypto.constantTimeEquals(ck.content, v))
             )
             webUser(req).flatMap {
-              case None => errorPage("ログインが切れました。連携元の画面からやり直してください")
-              case Some(_) if !csrfOk => errorPage("画面の有効期限が切れました。連携元の画面からやり直してください")
+              case None => errorPage(ErrorCode.OAuthLoginExpired)
+              case Some(_) if !csrfOk => errorPage(ErrorCode.OAuthPageExpired)
               case Some(pr) if p("decision").contains("allow") =>
                 val code = Crypto.randomToken()
                 for {

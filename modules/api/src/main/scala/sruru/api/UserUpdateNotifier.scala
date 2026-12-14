@@ -25,6 +25,8 @@ import scala.concurrent.duration.*
  *  - それ以外: events に user-revoked と理由（disabled・access_removed・consent_revoked・deleted）. claims は入れない.
  *    消した人には、積んだときに控えた sub で送る.
  * 2xx が返れば送れたことにする. 送れなければ間を空けて送り直す（user_update_outbox）. 送る時に最新の状態で作るので、続けて変わっても1回にまとまる.
+ * アプリへの送信が続けて失敗したら（UserUpdateStore.PauseAfter 回）、そのアプリへは間を延ばしながら一時的に送らない
+ * （app_notify_health. 期限が来たら1件だけ試し、送れたら元に戻す. 管理画面からすぐ再開できる）.
  */
 final class UserUpdateNotifier(store: UserUpdateStore,
                                users: UserStore,
@@ -39,7 +41,15 @@ final class UserUpdateNotifier(store: UserUpdateStore,
   private val access = new UserAccess(apps, dir.groups)
 
   def loop: IO[Nothing] =
-    Loops.every(5.seconds, 5.seconds, ErrorCode.UserUpdateNotifyFailed)(store.process(20)(send).void)
+    Loops.every(5.seconds, 5.seconds, ErrorCode.UserUpdateNotifyFailed)(store.process(20, paused)(send).void)
+
+  /** 続けて失敗したアプリへの知らせを止めた（管理画面のアプリの設定で、状態を見て再開できる）. */
+  private def paused(appId: UUID, h: NotifyHealth): IO[Unit] =
+    sbirds.observe.Metrics.count("sruru.user_update.paused") *>
+      sbirds.observe.Log.report(
+        ErrorCode.UserUpdateNotifyPaused,
+        s"$appId: 続けて ${h.failures} 回失敗（${h.lastError.getOrElse("")}）. ${h.pausedUntil.fold("")(_.toString)} まで止めます"
+      )
 
   /** 1件を送る. アプリ・知らせる先が無い（無効なアプリも）なら送らない. */
   def send(p: PendingUserUpdate): IO[OutboxResult] =

@@ -8,7 +8,6 @@ import doobie.postgres.implicits.*
 import io.circe.Json
 import io.circe.parser.parse
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -25,24 +24,7 @@ import java.util.{Base64, UUID}
  * 使えなくなった利用者の知らせ（user-revoked）と、照らし合わせの API（POST /api/directory/status）.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class UserRevokeSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class UserRevokeSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
   private val Secret = "revoke-client-secret-0123456789"

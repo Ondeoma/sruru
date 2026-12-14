@@ -164,7 +164,7 @@ def others(s: State) = s.sessions.mapC(_.exists(!_.current))
           <label class="field"><span>新しいパスワード</span><input type="password" v-model="s.next" autocomplete="new-password"></label>
           <label class="field"><span>新しいパスワード（確認）</span><input type="password" v-model="s.next2" autocomplete="new-password"></label>
         </div>
-        <ul v-if="rules.mapC(_.nonEmpty)" class="rules small muted"><li v-for="r in rules">{{ r }}</li></ul>
+        <PasswordRules :rules="rules.v" />
         <p v-if="s.pwError.v.nonEmpty" class="error small">{{ s.pwError }}</p>
         <button type="submit" class="primary" :disabled="s.pwBusy">{{ if (m.passwordSet) "変更する" else "設定する" }}</button>
       </form>
@@ -350,7 +350,6 @@ def others(s: State) = s.sessions.mapC(_.exists(!_.current))
 </template>
 
 <style scoped>
-.rules { margin: 0 0 .8rem; padding-left: 1.2rem; }
 .enroll { border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; margin: .8rem 0; }
 .add-cert { margin-bottom: .8rem; }
 .add-pk { align-items: flex-end; gap: .6rem; margin-top: .6rem; }
@@ -358,5 +357,4 @@ def others(s: State) = s.sessions.mapC(_.exists(!_.current))
 .trusted-head { margin-top: 1rem; }
 .trusted-head h3 { margin: 0; }
 .add-pk button { padding-top: .45rem; padding-bottom: .45rem; }
-.right-cell { text-align: right; }
 </style>

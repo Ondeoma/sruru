@@ -105,5 +105,4 @@ def children(s: State, g: GroupDto) = s.groups.mapC(_.filter(_.parentIds.contain
 .meta { gap: .8rem; margin-bottom: .8rem; }
 .picker { min-width: 260px; }
 .av { width: 34px; }
-.right-cell { text-align: right; }
 </style>

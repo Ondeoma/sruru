@@ -224,6 +224,6 @@ def canSync(s: State) = s.kind.mapC(k => k == "google" || k == "entra")
 </template>
 
 <style scoped>
-.group-list { max-height: 200px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .7rem; }
+.group-list { max-height: 200px; }
 .narrow-field { max-width: 260px; }
 </style>

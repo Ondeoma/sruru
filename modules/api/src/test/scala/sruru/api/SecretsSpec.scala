@@ -2,13 +2,11 @@ package sruru.api
 
 import sbirds.db.*
 import cats.effect.*
-import cats.syntax.all.*
 import doobie.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import sruru.db.*
 import sruru.security.Crypto
 
@@ -18,24 +16,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.{GCMParameterSpec, SecretKeySpec}
 
 /** 秘密の値の暗号化（lib の SecretBox の v2）と、前の形式からの書き直し. DB を使う（TEST_DATABASE_URL がなければ飛ばす）. */
-class SecretsSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class SecretsSpec extends DbSuite {
 
   private val Secret = "sruru-test-secret-0123456789abcdef"
   private val box = Secrets.box(Secret, Nil)

@@ -21,9 +21,10 @@ enum Gate {
     path: String,
     error: String)
 
-  /** 許可しない（error は OAuth のエラー、message は利用者に見せる文）. */
+  /** 許可しない（error は OAuth のエラー、code はログに出すコード、message は利用者に見せる文）. */
   case Deny(
     error: String,
+    code: ErrorCode,
     message: String)
 }
 
@@ -47,7 +48,7 @@ final class AuthGate(auth: SessionAuth,
       p <- active.fold(policies.get)(a => dir.policyFor(a._3))
       groups <- apps.accessGroups(app.id)
       g <-
-        if !app.enabled then IO.pure(Gate.Deny("access_denied", "このアプリケーションは現在使えません"))
+        if !app.enabled then IO.pure(deny(ErrorCode.AppUnavailable))
         else if !IpRules.allowedBy(c.ip, p.ip) || (app.ipAllow.nonEmpty && !IpRules.matches(c.ip, app.ipAllow)) then
           audit.log(
             c,
@@ -58,7 +59,7 @@ final class AuthGate(auth: SessionAuth,
             success = false,
             detail = Json.obj("reason" -> "ip".asJson)
           )
-            .as(Gate.Deny("access_denied", "この IP アドレスからはこのアプリケーションを使えません"))
+            .as(deny(ErrorCode.AppIpDenied))
         else
           active match {
             case None => IO.pure(Gate.Interact(s"/login?req=${r.id}", "login_required"))
@@ -81,7 +82,11 @@ final class AuthGate(auth: SessionAuth,
                     success = false,
                     detail = Json.obj("reason" -> "group".asJson)
                   )
-                    .as(Gate.Deny("access_denied", s"「${app.name}」を使う権限がありません。管理者に連絡してください"))
+                    .as(Gate.Deny(
+                      "access_denied",
+                      ErrorCode.AppAccessDenied,
+                      s"「${app.name}」を使う権限がありません。管理者に連絡してください"
+                    ))
                 else if app.requireMfa && !Amr.isMulti(l.amr) then
                   IO.pure(Gate.Interact(s"/login?req=${r.id}&stepup=1", "interaction_required"))
                 else IO.pure(Gate.Proceed(bs, l, u, m))
@@ -89,16 +94,37 @@ final class AuthGate(auth: SessionAuth,
           }
     } yield g
 
-  /** 画面のエラー表示へ. */
-  def errorPage(message: String): IO[Response[IO]] =
-    IO.pure(Response[IO](Status.SeeOther).putHeaders(Location(Uri.unsafeFromString("/error").withQueryParam(
-      "message",
-      message
-    ))))
+  private def deny(code: ErrorCode): Gate = Gate.Deny("access_denied", code, code.message)
+
+  /** 画面のエラー表示へ（文言はコードの文言. detail があれば「文言: detail」）. ログにはコードを出す. */
+  def errorPage(code: ErrorCode, detail: String = ""): IO[Response[IO]] = AuthGate.errorPage(code, detail)
+
+  /** 許可しなかった判定の画面のエラー表示へ. */
+  def errorPage(d: Gate.Deny): IO[Response[IO]] = AuthGate.errorPageAs(d.code, d.message, "")
+
+  /** 文言を指定して画面のエラー表示へ（文言の途中に値が入るとき）. ログにはコードと detail を出す. */
+  def errorPageAs(code: ErrorCode, message: String, detail: String): IO[Response[IO]] =
+    AuthGate.errorPageAs(code, message, detail)
 
   def redirect(path: String): IO[Response[IO]] =
     IO.pure(Response[IO](Status.SeeOther).putHeaders(
       Location(Uri.unsafeFromString(path)),
       "Cache-Control" -> "no-store"
     ))
+}
+
+object AuthGate {
+
+  def errorPage(code: ErrorCode, detail: String = ""): IO[Response[IO]] = errorPageAs(code, shown(code, detail), detail)
+
+  /** /error?message=… へ送る. 文言は今までどおり利用者に見せ、ログには [SRURU-xxxx] のコードと detail を出す. */
+  def errorPageAs(code: ErrorCode, message: String, detail: String): IO[Response[IO]] =
+    sbirds.observe.Log.report(code, detail) *>
+      IO.pure(Response[IO](Status.SeeOther).putHeaders(Location(
+        Uri.unsafeFromString("/error").withQueryParam("message", message)
+      )))
+
+  /** 利用者に見せる文言: コードの文言に、あれば「: detail」を続ける. */
+  def shown(code: ErrorCode, detail: String): String =
+    if detail.isEmpty then code.message else s"${code.message}: $detail"
 }

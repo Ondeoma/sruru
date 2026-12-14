@@ -335,7 +335,7 @@ def isMe(props: Props): Boolean = Store.myId.exists(_.toString == props.id)
 .head h1 { margin: 0; }
 .badges { margin-top: .3rem; gap: .3rem; }
 .ops { margin: .6rem 0; }
-.group-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .7rem; margin-bottom: .6rem; }
+.group-list { max-height: 320px; margin-bottom: .6rem; }
 .group-list .badge { margin-left: .4rem; }
 .add { margin-bottom: .8rem; }
 </style>

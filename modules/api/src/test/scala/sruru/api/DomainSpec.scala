@@ -5,7 +5,6 @@ import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -22,24 +21,7 @@ import java.util.UUID
  * マルチドメイン: アクセスしたホスト名でポリシー・issuer・表示が変わること、セッション・認可コード・トークンが
  * 作ったドメインに結び付くこと. DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class DomainSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class DomainSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "https://auth.example.test", cookieSecure = true)
 
@@ -132,8 +114,8 @@ class DomainSpec extends CatsEffectSuite {
       } yield (u, RequestCookie(cfg.cookieName, t))
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private def get(app: HttpApp[IO],
                   path: String,
@@ -147,7 +129,7 @@ class DomainSpec extends CatsEffectSuite {
 
   private def code(j: Json): String = j.hcursor.get[String]("code").getOrElse("")
 
-  withDb("ホスト名ごとに issuer・表示・ポリシーが変わる（登録のないホスト名は既定のまま）") { env =>
+  withEnv("ホスト名ごとに issuer・表示・ポリシーが変わる（登録のないホスト名は既定のまま）") { env =>
     for {
       sv <- env.services
       (domains, policies, app) = sv
@@ -184,7 +166,7 @@ class DomainSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ブラウザのセッションは作ったドメインでだけ使える. 管理機能を閉じたドメインでは管理 API を使えない") { env =>
+  withEnv("ブラウザのセッションは作ったドメインでだけ使える. 管理機能を閉じたドメインでは管理 API を使えない") { env =>
     for {
       sv <- env.services
       (domains, _, app) = sv
@@ -209,7 +191,7 @@ class DomainSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ドメインの追加・変更・削除: ホスト名の確認、開いているドメインを締め出す設定の拒否、削除でログインが終わる") { env =>
+  withEnv("ドメインの追加・変更・削除: ホスト名の確認、開いているドメインを締め出す設定の拒否、削除でログインが終わる") { env =>
     def send(app: HttpApp[IO],
              m: Method,
              path: String,
@@ -314,7 +296,7 @@ class DomainSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("認可コード・リフレッシュトークンは、発行したドメインでだけ使える") { env =>
+  withEnv("認可コード・リフレッシュトークンは、発行したドメインでだけ使える") { env =>
     for {
       u <- env.users.create(NewUser("tok-" + UUID.randomUUID().toString.take(8), None, "トークン 次郎")).map(_.toOption.get)
       appId <- new AppStore(xaFixture()).all.map(_.headOption.map(_.id))

@@ -1,11 +1,9 @@
 package sruru.api
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -21,24 +19,7 @@ import java.util.UUID
  * アプリからの解約の知らせ（POST /api/apps/leave）: アプリとのつながりを外し、ほかに使う理由がなければユーザーも消す.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class AppLeaveSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class AppLeaveSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
 
@@ -113,8 +94,8 @@ class AppLeaveSpec extends CatsEffectSuite {
     def exists(u: User): IO[Boolean] = users.find(u.id).map(_.isDefined)
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private def leave(app: HttpApp[IO], a: Application, secret: String, sub: String): IO[(Status, Json)] =
     app.run(
@@ -126,7 +107,7 @@ class AppLeaveSpec extends CatsEffectSuite {
   private def result(j: Json): (String, List[String]) =
     (j.hcursor.get[String]("result").getOrElse(""), j.hcursor.get[List[String]]("reasons").getOrElse(Nil))
 
-  withDb("このアプリだけを使っていた利用者は消え、もう一度呼んでも not_found") { env =>
+  withEnv("このアプリだけを使っていた利用者は消え、もう一度呼んでも not_found") { env =>
     for {
       routes <- env.routes
       (a, s) <- env.app()
@@ -143,7 +124,7 @@ class AppLeaveSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("ほかのアプリも使っていれば、このアプリとのつながりだけ外して残す") { env =>
+  withEnv("ほかのアプリも使っていれば、このアプリとのつながりだけ外して残す") { env =>
     for {
       routes <- env.routes
       (a, s) <- env.app()
@@ -161,7 +142,7 @@ class AppLeaveSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("管理者・SCIM のアカウント・ほかのグループの人は残し、アプリのアクセス用のグループだけなら消す") { env =>
+  withEnv("管理者・SCIM のアカウント・ほかのグループの人は残し、アプリのアクセス用のグループだけなら消す") { env =>
     for {
       routes <- env.routes
       (a, s) <- env.app()
@@ -185,7 +166,7 @@ class AppLeaveSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("sub はクライアントの subMode に従う（username）. 合わない値・公開クライアント・違う秘密は受け付けない") { env =>
+  withEnv("sub はクライアントの subMode に従う（username）. 合わない値・公開クライアント・違う秘密は受け付けない") { env =>
     for {
       routes <- env.routes
       (a, s) <- env.app(subMode = "username")

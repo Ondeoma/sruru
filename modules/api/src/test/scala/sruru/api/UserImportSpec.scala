@@ -1,16 +1,12 @@
 package sruru.api
 
-import sbirds.db.*
 import sbirds.mail.{Mail, Mailer}
 import sbirds.shared.Csv
 import cats.effect.*
-import cats.syntax.all.*
 import doobie.implicits.*
 import io.circe.Json
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.client.Client
 import org.http4s.headers.{Authorization, Cookie}
 import org.http4s.implicits.*
 import sruru.core.*
@@ -70,98 +66,19 @@ class UserImportParseSpec extends munit.FunSuite {
  * ユーザーの一括登録と、ログインの案内のメール（ログインの URL・ユーザー名・パスワード）.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class UserImportSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class UserImportSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
 
   /** Main と同じ組み立て（外部への HTTP は使わない. メールは送信待ちの表に入るだけ）. */
   private final class Env(val xa: doobie.Transactor[IO]) {
-    private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
-    val users = new UserStore(xa)
-    val groups = new GroupStore(xa)
-    private val sessions = new SessionStore(xa)
-    private val factors = new FactorStore(xa)
-    private val apps = new AppStore(xa)
-    private val tokens = new TokenStore(xa)
-    private val settings = new SettingsStore(xa)
-    private val fedStore = new FederationStore(xa)
+    private val s = new TestStack(xa, cfg)
+    val users = s.users
+    val groups = s.groups
+    import s.{factors, sessions}
     private val mailer = new Mailer { def send(m: Mail): IO[Unit] = IO.unit }
 
-    def app: IO[HttpApp[IO]] =
-      for {
-        policies <- PolicyService.create(settings)
-        keys <- KeyService.create(tokens, box, "sruru")
-        domains <- Domains.create(new DomainStore(xa), policies, cfg)
-      } yield {
-        val audit = new AuditService(new AuditStore(xa))
-        val mail = new MailService(new MailStore(xa), Some(mailer), cfg)
-        val dir = new Directory(
-          users,
-          groups,
-          factors,
-          sessions,
-          tokens,
-          policies,
-          new LogoutNotifier(apps, tokens, keys, http, cfg),
-          cfg
-        )
-        val auth = new SessionAuth(sessions, factors, dir, policies, cfg)
-        val login = new LoginService(dir, sessions, factors, tokens, apps, policies, audit, mail, box, cfg)
-        val me =
-          new MeRoutes(
-            dir,
-            factors,
-            sessions,
-            tokens,
-            apps,
-            login,
-            audit,
-            box,
-            settings,
-            auth,
-            cfg
-          )
-        new AdminRoutes(
-          dir,
-          factors,
-          sessions,
-          tokens,
-          apps,
-          fedStore,
-          new FederationService(fedStore, dir, audit, box, http, new JobLock(xa, "test"), cfg),
-          new AuditStore(xa),
-          keys,
-          me,
-          login,
-          new Claims(dir, apps),
-          policies,
-          audit,
-          box,
-          settings,
-          new SiteIcon(http),
-          domains,
-          auth,
-          cfg
-        ).routes.orNotFound
-      }
+    def app: IO[HttpApp[IO]] = s.services(Some(mailer)).map(_.admin.routes.orNotFound)
 
     def tag: String = UUID.randomUUID().toString.take(8)
 
@@ -189,8 +106,8 @@ class UserImportSpec extends CatsEffectSuite {
         .transact(xa)
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private def post[A: io.circe.Encoder](app: HttpApp[IO], ck: RequestCookie, path: String, body: A): IO[Response[IO]] =
     app.run(
@@ -203,7 +120,7 @@ class UserImportSpec extends CatsEffectSuite {
       res.as[UserImportDto]
     }
 
-  withDb("確かめ（dryRun）は誤りを行ごとに返し、誰も登録しない") { env =>
+  withEnv("確かめ（dryRun）は誤りを行ごとに返し、誰も登録しない") { env =>
     val t = env.tag
     for {
       app <- env.app
@@ -233,7 +150,7 @@ class UserImportSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("登録すると、グループに入れ、案内のメールにログインの URL・ユーザー名・パスワードを書く（パスワードは返さない）") { env =>
+  withEnv("登録すると、グループに入れ、案内のメールにログインの URL・ユーザー名・パスワードを書く（パスワードは返さない）") { env =>
     val t = env.tag
     for {
       app <- env.app
@@ -264,7 +181,7 @@ class UserImportSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("案内を送らなければ、生成したパスワードを一度だけ返す") { env =>
+  withEnv("案内を送らなければ、生成したパスワードを一度だけ返す") { env =>
     val t = env.tag
     for {
       app <- env.app
@@ -278,7 +195,7 @@ class UserImportSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("パスワードの設定で案内を送る. 登録のないホスト名・メールアドレスのない利用者は 400") { env =>
+  withEnv("パスワードの設定で案内を送る. 登録のないホスト名・メールアドレスのない利用者は 400") { env =>
     val t = env.tag
     for {
       app <- env.app
@@ -310,7 +227,7 @@ class UserImportSpec extends CatsEffectSuite {
         .putHeaders(Authorization(Credentials.Token(AuthScheme.Bearer, t)))
     )
 
-  withDb("admin のトークンでは、管理者を作れず、管理者にもできない（管理者を増やすのは画面からだけ）") { env =>
+  withEnv("admin のトークンでは、管理者を作れず、管理者にもできない（管理者を増やすのは画面からだけ）") { env =>
     val t = env.tag
     for {
       app <- env.app
@@ -346,7 +263,7 @@ class UserImportSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ほかの人のメールアドレスは、ユーザー名にできない（作成・変更とも. 自分のアドレスは使える）") { env =>
+  withEnv("ほかの人のメールアドレスは、ユーザー名にできない（作成・変更とも. 自分のアドレスは使える）") { env =>
     val t = env.tag
     val victim = s"victim-$t@example.com"
     for {

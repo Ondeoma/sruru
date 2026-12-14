@@ -31,7 +31,7 @@ case class State(app: RV[Option[AppDto]] = RV(None), protocol: RV[String] = RV("
                  wantSigned: RV[Boolean] = RV(false), sessionTtl: RV[Int] = RV(28800), metadata: RV[String] = RV(""), metaOpen: RV[Boolean] = RV(false),
                  // そのほか
                  error: RV[String] = RV(""), busy: RV[Boolean] = RV(false), secret: RV[Option[String]] = RV(None),
-                 preview: RV[String] = RV(""))
+                 preview: RV[String] = RV(""), notifyStatus: RV[Option[AppNotifyStatusDto]] = RV(None))
 
 def initState() = State()
 
@@ -45,7 +45,10 @@ def mounted(s: State, props: Props): Unit = {
   Api.groups().foreach(s.groups := _)
   Api.idpInfo().foreach(i => s.info := Some(i))
   if (isNew(props)) Api.param("protocol").foreach(p => choose(s, p))
-  else Toasts.report(Api.get[AppDto](s"/api/admin/apps/${props.id}"))(fill(s, _))
+  else {
+    Toasts.report(Api.get[AppDto](s"/api/admin/apps/${props.id}"))(fill(s, _))
+    Api.get[AppNotifyStatusDto](s"/api/admin/apps/${props.id}/notify").foreach(n => s.notifyStatus := Some(n))
+  }
   pendingSecret.v.filter(_._1 == props.id).foreach { x => s.secret := Some(x._2); pendingSecret := None }
 }
 
@@ -114,6 +117,14 @@ def parseMetadata(s: State): Unit =
 def loadMetaFile(s: State, e: org.scalajs.dom.Event): Unit = Dom.takeFiles(e).headOption.foreach { f =>
   f.asInstanceOf[scala.scalajs.js.Dynamic].text().asInstanceOf[scala.scalajs.js.Promise[String]].toFuture.foreach(s.metadata := _)
 }
+
+/** 止めている利用者の情報の変更の知らせを、すぐ再開する. */
+def resumeNotify(s: State, props: Props): Unit =
+  Toasts.report(Api.post[AppNotifyStatusDto](s"/api/admin/apps/${props.id}/notify/resume")) { n =>
+    s.notifyStatus := Some(n); Toasts.show("知らせを再開しました")
+  }
+
+def notifyList(s: State) = s.notifyStatus.mapC(_.toList)
 
 def rotateSecret(s: State, props: Props): Unit =
   Dialog.confirm("クライアントシークレットを作り直しますか？今のシークレットはすぐに使えなくなります。", "作り直す") {
@@ -243,6 +254,13 @@ val nameIdFormats = List(
         <label class="field"><span>バックチャネルログアウトの URI（任意）</span><input type="url" v-model="s.backchannel" placeholder="https://app.example.com/backchannel-logout"></label>
         <label class="field"><span>利用者の情報の変更を知らせる URI（任意）</span><input type="url" v-model="s.userUpdate" placeholder="https://app.example.com/sruru/user-updated">
           <span class="hint">メールアドレス・名前・属性などが変わると、このアプリを使った人の新しいクレームを、署名した JWT で送ります。</span></label>
+        <template v-for="n in notifyList(s)">
+          <div v-if="n.pausedUntil.isDefined" class="notice warn small">続けて {{ n.failures }} 回送れなかったため、{{ Fmt.optDateTime(n.pausedUntil) }} まで知らせを止めています（送信待ち {{ n.pending }} 件）。
+            最後の失敗: {{ n.lastError.getOrElse("") }}（{{ Fmt.optDateTime(n.lastFailureAt) }}）
+            <button type="button" class="small" @click="resumeNotify(s, props)">すぐ再開する</button></div>
+          <p v-else-if="n.failures > 0 || n.pending > 0" class="small muted">送信待ち {{ n.pending }} 件<span v-if="n.failures > 0"> ・ 続けて {{ n.failures }} 回送れていません（{{ n.lastError.getOrElse("") }}）</span>
+            <button type="button" class="small" @click="resumeNotify(s, props)">すぐ送り直す</button></p>
+        </template>
         <template v-for="a in appList(s)">
           <p v-if="a.oidc.exists(_.confidential)"><button type="button" class="small" @click="rotateSecret(s, props)">シークレットを作り直す</button></p>
         </template>
@@ -322,7 +340,7 @@ val nameIdFormats = List(
 .choose { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1rem 0; }
 .pick { flex-direction: column; align-items: flex-start; gap: .4rem; padding: 1.2rem; white-space: normal; text-align: left; border-radius: 12px; }
 .pick:hover { border-color: var(--accent); }
-.group-list { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .7rem; margin-bottom: .8rem; }
+.group-list { max-height: 260px; margin-bottom: .8rem; }
 .meta { border: 1px dashed var(--line); border-radius: 8px; padding: .7rem; margin-bottom: .8rem; }
 .pick-user { max-width: 360px; margin-bottom: .6rem; }
 .save { margin-bottom: 1.5rem; }

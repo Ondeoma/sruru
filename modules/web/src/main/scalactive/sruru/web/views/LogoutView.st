@@ -73,7 +73,6 @@ def accounts(s: State) = s.account.mapC(_.toList)
 .head { display: flex; flex-direction: column; align-items: center; gap: .4rem; margin-bottom: .8rem; text-align: center; }
 .head h1 { margin: .3rem 0 0; }
 .acct { display: flex; align-items: center; gap: .7rem; padding: .55rem .8rem; border: 1px solid var(--line); border-radius: 8px; margin-bottom: .8rem; }
-.left { text-align: left; }
 .nm { font-weight: 600; }
 .btns { margin-top: 1rem; }
 </style>

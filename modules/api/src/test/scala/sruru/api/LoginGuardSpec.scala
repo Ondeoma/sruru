@@ -1,14 +1,11 @@
 package sruru.api
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.client.Client
 import org.http4s.headers.Cookie
 import org.http4s.implicits.*
 import sruru.core.{ErrorCode, User}
@@ -23,83 +20,24 @@ import java.util.UUID
  * ログイン後のパスワードの確認にもログインと同じ試行の制限がかかること.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class LoginGuardSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class LoginGuardSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
   private val Password = "correct horse battery staple 42"
 
   /** Main と同じ組み立て（外部への HTTP は使わない）. */
   private final class Env(xa: doobie.Transactor[IO]) {
-    private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
-    val users = new UserStore(xa)
-    val sessions = new SessionStore(xa)
-    val factors = new FactorStore(xa)
-    private val apps = new AppStore(xa)
-    private val tokens = new TokenStore(xa)
-    private val settings = new SettingsStore(xa)
-    private val fedStore = new FederationStore(xa)
-
-    private def make: IO[(PolicyService, Directory)] =
-      for {
-        policies <- PolicyService.create(settings)
-        keys <- KeyService.create(tokens, box, "sruru")
-      } yield (
-        policies,
-        new Directory(
-          users,
-          new GroupStore(xa),
-          factors,
-          sessions,
-          tokens,
-          policies,
-          new LogoutNotifier(apps, tokens, keys, http, cfg),
-          cfg
-        )
-      )
+    private val s = new TestStack(xa, cfg)
+    val box = s.box
+    val users = s.users
+    val sessions = s.sessions
+    val factors = s.factors
+    import s.settings
 
     /** ほかのログイン・トークン・省略するブラウザをまとめて取り消す（パスワードの変更・管理者の「すべてログアウト」と同じ）. */
-    def revokeEverything(u: User): IO[Unit] = make.flatMap(_._2.revokeEverything(u, None))
+    def revokeEverything(u: User): IO[Unit] = s.services().flatMap(_.dir.revokeEverything(u, None))
 
-    def services: IO[(LoginService, HttpApp[IO])] =
-      make.map { (policies, dir) =>
-        val audit = new AuditService(new AuditStore(xa))
-        val mail = new MailService(new MailStore(xa), None, cfg)
-        val auth = new SessionAuth(sessions, factors, dir, policies, cfg)
-        val login = new LoginService(dir, sessions, factors, tokens, apps, policies, audit, mail, box, cfg)
-        val me =
-          new MeRoutes(
-            dir,
-            factors,
-            sessions,
-            tokens,
-            apps,
-            login,
-            audit,
-            box,
-            settings,
-            auth,
-            cfg
-          )
-        (login, me.routes.orNotFound)
-      }
+    def services: IO[(LoginService, HttpApp[IO])] = s.services().map(v => (v.login, v.me.routes.orNotFound))
 
     /** パスワードでログインした利用者（多要素認証は未登録）と、そのブラウザのセッション・Cookie. */
     def loggedIn: IO[(User, BrowserSession, RequestCookie)] =
@@ -125,8 +63,8 @@ class LoginGuardSpec extends CatsEffectSuite {
     def clearThrottle: IO[Unit] = IO.realTimeInstant.flatMap(now => factors.purgeThrottle(now.plusSeconds(60))).void
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private val ctx = ReqCtx("-", None)
 
@@ -137,7 +75,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       f <- login.start(ctx, bs, LoginStartReq(stepUp = true), Some((l, u))).map(_.toOption.get)
     } yield f
 
-  withDb("step-up の途中では、認証アプリを新しく登録できない（要素が未登録ならエラーで終わる）") { env =>
+  withEnv("step-up の途中では、認証アプリを新しく登録できない（要素が未登録ならエラーで終わる）") { env =>
     for {
       sv <- env.services
       (login, _) = sv
@@ -159,7 +97,7 @@ class LoginGuardSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("step-up の流れのまま登録の段階にあっても、登録の開始・確認は断る") { env =>
+  withEnv("step-up の流れのまま登録の段階にあっても、登録の開始・確認は断る") { env =>
     for {
       sv <- env.services
       (login, _) = sv
@@ -195,7 +133,7 @@ class LoginGuardSpec extends CatsEffectSuite {
       r.as[Json].attempt.map(j => r.status -> j.toOption.flatMap(_.hcursor.get[String]("code").toOption).getOrElse(""))
     )
 
-  withDb("ログイン後のパスワードの確認: 失敗を重ねるとアカウントがロックされ、正しいパスワードでも通らない") { env =>
+  withEnv("ログイン後のパスワードの確認: 失敗を重ねるとアカウントがロックされ、正しいパスワードでも通らない") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -217,7 +155,7 @@ class LoginGuardSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ログイン後のパスワードの確認: 同じ IP からの失敗が上限に達すると、確かめずに 429") { env =>
+  withEnv("ログイン後のパスワードの確認: 同じ IP からの失敗が上限に達すると、確かめずに 429") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -244,7 +182,7 @@ class LoginGuardSpec extends CatsEffectSuite {
 
   // ------------------------------------------------------------------ 2段階認証を省略するブラウザ
 
-  withDb("省略するブラウザ: 選んだブラウザでは2つ目の要素を省き、ほかのブラウザ・日数を短くした後・ログアウトの後は求める") { env =>
+  withEnv("省略するブラウザ: 選んだブラウザでは2つ目の要素を省き、ほかのブラウザ・日数を短くした後・ログアウトの後は求める") { env =>
     def passwordLogin(login: LoginService, c: ReqCtx, u: User): IO[(BrowserSession, FlowDto)] =
       for {
         now <- IO.realTimeInstant
@@ -300,7 +238,7 @@ class LoginGuardSpec extends CatsEffectSuite {
         .flatMap(before => body.guarantee(env.putPolicies(_ => before).void *> env.clearThrottle))
   }
 
-  withDb("要素の登録: 要素を持つ人がパスワードだけでログインしているとき（省略したログイン）は、多要素でのログインを求める") { env =>
+  withEnv("要素の登録: 要素を持つ人がパスワードだけでログインしているとき（省略したログイン）は、多要素でのログインを求める") { env =>
     def addTotp(app: HttpApp[IO], ck: RequestCookie): IO[(Status, String)] =
       app.run(Request[IO](Method.POST, uri"/api/me/totp").putHeaders(Cookie(ck), "X-Sruru" -> "1")).flatMap(r =>
         r.as[Json].attempt.map(j =>

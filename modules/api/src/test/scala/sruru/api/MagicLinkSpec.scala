@@ -1,13 +1,11 @@
 package sruru.api
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
 import doobie.postgres.implicits.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -24,24 +22,7 @@ import java.util.UUID
  * マジックリンク（発行・1回限りの消費・認可の要求への結び付け・多要素認証）と、移行した bcrypt のハッシュでのログイン
  * （成功したら Argon2id に置き換わる）. DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class MagicLinkSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class MagicLinkSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
   private val ctx = ReqCtx("-", None)
@@ -134,8 +115,8 @@ class MagicLinkSpec extends CatsEffectSuite {
     def clearThrottle: IO[Unit] = IO.realTimeInstant.flatMap(now => factors.purgeThrottle(now.plusSeconds(60))).void
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private def tokenOf(url: String): String = url.split("token=").last
 
@@ -154,7 +135,7 @@ class MagicLinkSpec extends CatsEffectSuite {
 
   // ------------------------------------------------------------------ bcrypt
 
-  withDb("bcrypt のハッシュの利用者: 正しいパスワードでログインでき、Argon2id に置き換わる（履歴も）") { env =>
+  withEnv("bcrypt のハッシュの利用者: 正しいパスワードでログインでき、Argon2id に置き換わる（履歴も）") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -188,7 +169,7 @@ class MagicLinkSpec extends CatsEffectSuite {
 
   // ------------------------------------------------------------------ マジックリンク
 
-  withDb("サービスが発行したリンク: 1回だけ使え、認可の要求に結び付いてアプリへ戻る") { env =>
+  withEnv("サービスが発行したリンク: 1回だけ使え、認可の要求に結び付いてアプリへ戻る") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -226,7 +207,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("期限切れ・ほかのドメインのリンクは使えない") { env =>
+  withEnv("期限切れ・ほかのドメインのリンクは使えない") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -250,7 +231,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("発行の条件: 許可のないクライアント・登録外の戻り先・管理者・未確認のアドレス・回数の上限") { env =>
+  withEnv("発行の条件: 許可のないクライアント・登録外の戻り先・管理者・未確認のアドレス・回数の上限") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -289,7 +270,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("多要素認証: 認証アプリを登録した人は2つ目の要素を求められ、メールのコードは選べない") { env =>
+  withEnv("多要素認証: 認証アプリを登録した人は2つ目の要素を求められ、メールのコードは選べない") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -316,7 +297,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("多要素認証が必須で認証アプリがない人は、リンクでは登録させずに断る") { env =>
+  withEnv("多要素認証が必須で認証アプリがない人は、リンクでは登録させずに断る") { env =>
     for {
       _ <- env.clearThrottle
       sv <- env.services
@@ -336,7 +317,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("POST /api/magic-links: Basic 認証のクライアントだけが発行できる") { env =>
+  withEnv("POST /api/magic-links: Basic 認証のクライアントだけが発行できる") { env =>
     def call(app: HttpApp[IO], secret: String, body: Json): IO[(Status, Json)] =
       app.run(
         Request[IO](Method.POST, uri"/api/magic-links").withEntity(body)
@@ -360,7 +341,7 @@ class MagicLinkSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("GET /api/directory/users: 機密クライアントが、アクセスを許したグループの人だけを探せる") { env =>
+  withEnv("GET /api/directory/users: 機密クライアントが、アクセスを許したグループの人だけを探せる") { env =>
     def call(app: HttpApp[IO], id: String, secret: String, q: String): IO[(Status, Json)] =
       app.run(
         Request[IO](Method.GET, uri"/api/directory/users".withQueryParam("q", q))

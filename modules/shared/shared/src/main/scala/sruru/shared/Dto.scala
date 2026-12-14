@@ -560,6 +560,16 @@ final case class AppReq(slug: String,
 
 final case class AppCreatedDto(app: AppDto, clientSecret: Option[String] = None) derives ConfiguredCodec
 final case class SecretDto(clientSecret: Option[String]) derives ConfiguredCodec
+
+/**
+ * アプリへの利用者の情報の変更の知らせの状態（管理画面）. failures: 続けて失敗した回数. pausedUntil: この時刻まで送らない
+ * （続けて失敗したため一時的に止めている）. pending: 送信待ちの件数.
+ */
+final case class AppNotifyStatusDto(failures: Int,
+                                    pausedUntil: Option[Timestamp],
+                                    lastError: Option[String],
+                                    lastFailureAt: Option[Timestamp],
+                                    pending: Int) derives ConfiguredCodec
 final case class PreviewReq(userId: UUID) derives ConfiguredCodec
 
 /** この IdP の接続情報（アプリの登録の画面に出す）. */

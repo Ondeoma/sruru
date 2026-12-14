@@ -1,14 +1,11 @@
 package sruru.api
 
-import sbirds.db.*
 import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.client.Client
 import org.http4s.headers.{Authorization, Cookie, Location}
 import org.http4s.implicits.*
 import sruru.db.*
@@ -43,24 +40,7 @@ class OAuthClientSpec extends munit.FunSuite {
  * OAuth（認可コード + PKCE）: ログインへのリダイレクト・クライアントの確認・スコープ（read だけ）・トークンで MCP / REST の読み取り・
  * 管理の操作の拒否・リフレッシュ・連携の取り消し. DB を使う（TEST_DATABASE_URL がなければ飛ばす. 例: jdbc:postgresql://localhost:54360/sruru_test）.
  */
-class OAuthSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class OAuthSpec extends DbSuite {
 
   private val Redirect = "http://localhost:5199/api/connections/callback"
   private val Secret = "skakapo-secret-0123456789"
@@ -72,76 +52,14 @@ class OAuthSpec extends CatsEffectSuite {
 
   /** Main と同じ組み立て（外部への HTTP は使わない）. */
   private final class Env(xa: doobie.Transactor[IO]) {
-    private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
-    val users = new UserStore(xa)
-    private val groups = new GroupStore(xa)
-    val sessions = new SessionStore(xa)
-    private val factors = new FactorStore(xa)
-    private val apps = new AppStore(xa)
-    private val tokens = new TokenStore(xa)
-    private val auditSt = new AuditStore(xa)
-    private val settings = new SettingsStore(xa)
-    private val fedStore = new FederationStore(xa)
+    private val s = new TestStack(xa, cfg)
+    import s.{sessions, users}
 
     def routes: IO[HttpApp[IO]] =
-      for {
-        policies <- PolicyService.create(settings)
-        keys <- KeyService.create(tokens, box, "sruru")
-      } yield {
-        val audit = new AuditService(auditSt)
-        val mail = new MailService(new MailStore(xa), None, cfg)
-        val dir = new Directory(
-          users,
-          groups,
-          factors,
-          sessions,
-          tokens,
-          policies,
-          new LogoutNotifier(apps, tokens, keys, http, cfg),
-          cfg
-        )
-        val auth = new SessionAuth(sessions, factors, dir, policies, cfg)
-        val login = new LoginService(dir, sessions, factors, tokens, apps, policies, audit, mail, box, cfg)
-        val fed = new FederationService(fedStore, dir, audit, box, http, new JobLock(xa, "test"), cfg)
-        val me =
-          new MeRoutes(
-            dir,
-            factors,
-            sessions,
-            tokens,
-            apps,
-            login,
-            audit,
-            box,
-            settings,
-            auth,
-            cfg
-          )
-        val admin = new AdminRoutes(
-          dir,
-          factors,
-          sessions,
-          tokens,
-          apps,
-          fedStore,
-          fed,
-          auditSt,
-          keys,
-          me,
-          login,
-          new Claims(dir, apps),
-          policies,
-          audit,
-          box,
-          settings,
-          new SiteIcon(http),
-          new Domains(new DomainStore(xa), policies, cfg, Ref.unsafe(None)),
-          auth,
-          cfg
-        )
-        val rest = me.routes <+> admin.routes <+> new OAuthRoutes(new OAuthStore(xa), dir, auth, audit, cfg).routes
-        (rest <+> new McpRoutes(rest, auth, cfg).routes).orNotFound
+      s.services().map { v =>
+        val rest = v.me.routes <+> v.admin.routes <+>
+          new OAuthRoutes(new OAuthStore(xa), v.dir, v.auth, v.audit, cfg).routes
+        (rest <+> new McpRoutes(rest, v.auth, cfg).routes).orNotFound
       }
 
     /** ログインしたブラウザの Cookie（管理者にしておき、それでもトークンでは管理の操作ができないことを確かめる）. */
@@ -160,8 +78,8 @@ class OAuthSpec extends CatsEffectSuite {
       } yield (u, RequestCookie(cfg.cookieName, t))
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private val verifier = "verifier-0123456789-0123456789-0123456789-abcdef"
   private def authzQuery(clientId: String = "skakapo", redirect: String = Redirect, scope: String = "read") =
@@ -215,7 +133,7 @@ class OAuthSpec extends CatsEffectSuite {
 
   private def toolError(j: Json): Boolean = j.hcursor.downField("result").get[Boolean]("isError").getOrElse(true)
 
-  withDb("未ログインはログインへ 302、知らない client・違う redirect_uri は 400、write は invalid_scope") { env =>
+  withEnv("未ログインはログインへ 302、知らない client・違う redirect_uri は 400、write は invalid_scope") { env =>
     for {
       app <- env.routes
       r1 <- app.run(Request[IO](Method.GET, authzQuery()))
@@ -237,7 +155,7 @@ class OAuthSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("許可 → コード → トークン → MCP の tools/list・読み取りが通り、管理の操作は拒まれる") { env =>
+  withEnv("許可 → コード → トークン → MCP の tools/list・読み取りが通り、管理の操作は拒まれる") { env =>
     for {
       app <- env.routes
       lc <- env.loggedIn
@@ -331,7 +249,7 @@ class OAuthSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("個人設定で連携を確かめ、取り消せる（API トークンの一覧では連携のトークンとわかる）") { env =>
+  withEnv("個人設定で連携を確かめ、取り消せる（API トークンの一覧では連携のトークンとわかる）") { env =>
     for {
       app <- env.routes
       lc <- env.loggedIn

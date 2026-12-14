@@ -143,8 +143,6 @@ final class DeviceRoutes(protected val apps: AppStore,
   /** 確認の画面では、再認証・アカウントの選択は求めない（ログイン・IP 制限・利用できるグループ・多要素認証は AuthGate が見る）. */
   private val opts = GateOpts(forceLogin = false, passive = false, maxAge = None, selectAccount = false)
 
-  private val Expired = "端末の要求の有効期限が切れたか、すでに処理されています。端末で最初からやり直してください"
-
   /**
    * user_code の入力. ログインした利用者だけが試せて、誤った入力は利用者ごと・IP ごとに数える（総当たりへの対策）.
    * 合っていれば認可の要求（protocol = device）を作り、通常の認可と同じ流れ（/auth/resume → AuthGate）へ進む.
@@ -214,11 +212,11 @@ final class DeviceRoutes(protected val apps: AppStore,
    */
   def resume(req: Request[IO], r: AuthRequest): IO[Response[IO]] =
     pending(r).flatMap {
-      case None => tokens.deleteRequest(r.id) *> gate.errorPage(Expired)
+      case None => tokens.deleteRequest(r.id) *> gate.errorPage(ErrorCode.DeviceRequestExpired)
       case Some((_, app)) =>
         gate.check(req, r, app, opts).flatMap {
           case Gate.Interact(path, _) => gate.redirect(path)
-          case Gate.Deny(_, msg) => tokens.deleteRequest(r.id) *> gate.errorPage(msg)
+          case d: Gate.Deny => tokens.deleteRequest(r.id) *> gate.errorPage(d)
           // コードを入力したのと別のアカウントに切り替わっていたら、コードの入力からやり直す
           case Gate.Proceed(bs, _, user, _) if !AuthRequests.markedBy(r, "verifiedBy", bs, user.id) =>
             tokens.deleteRequest(r.id) *> gate.redirect("/device")
@@ -262,7 +260,7 @@ final class DeviceRoutes(protected val apps: AppStore,
               gate.check(req, ar, app, opts).flatMap {
                 case Gate.Proceed(_, _, _, _) => record(true)
                 case Gate.Interact(path, _) => Ok(RedirectDto(path))
-                case Gate.Deny(_, msg) => tokens.deleteRequest(ar.id) *> err(ErrorCode.DeviceNotAllowed, msg)
+                case Gate.Deny(_, _, msg) => tokens.deleteRequest(ar.id) *> err(ErrorCode.DeviceNotAllowed, msg)
               }
         }
     }

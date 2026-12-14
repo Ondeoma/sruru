@@ -96,5 +96,4 @@ def parentName(props: Props, id: UUID): String = props.groups.find(_.id == id).m
 .narrow { max-width: 360px; }
 .parents { margin-bottom: .4rem; }
 .x { padding: 0 .3rem; margin-left: .2rem; line-height: 1; }
-.savebar { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: .7rem 0; display: flex; gap: 1rem; align-items: center; justify-content: flex-end; }
 </style>

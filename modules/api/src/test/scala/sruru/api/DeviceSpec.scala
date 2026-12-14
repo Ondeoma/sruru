@@ -7,7 +7,6 @@ import doobie.implicits.*
 import doobie.postgres.implicits.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
 import org.http4s.client.Client
@@ -25,24 +24,7 @@ import java.util.UUID
  * あわせて、ネイティブアプリのリダイレクト URI（ループバックの任意のポート・カスタムスキーム. RFC 8252）を認可のエンドポイントで確かめる.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class DeviceSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class DeviceSpec extends DbSuite {
 
   private val Primary = "auth.example.test"
   private val cfg = ApiConfig(publicUrl = s"https://$Primary", cookieSecure = true)
@@ -192,8 +174,8 @@ class DeviceSpec extends CatsEffectSuite {
       sql"update device_codes set last_poll_at = last_poll_at - interval '1 hour'".update.run.transact(xa).void
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private def json(r: Response[IO]): IO[(Status, Json)] =
     r.as[Json].attempt.map(j => r.status -> j.getOrElse(Json.Null))
@@ -247,7 +229,7 @@ class DeviceSpec extends CatsEffectSuite {
     String): IO[(Status, Json)] =
     screen(app, "/api/device/decide", Some(ck), ConsentReq(req, approve).asJson)
 
-  withDb("開始 → authorization_pending → slow_down → 許可 → トークン. device_code は1回だけ（再利用でトークンを失効させる）") { env =>
+  withEnv("開始 → authorization_pending → slow_down → 許可 → トークン. device_code は1回だけ（再利用でトークンを失効させる）") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -357,7 +339,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("URL エンコードされていない本文は、500 ではなく invalid_request（400）にする") { env =>
+  withEnv("URL エンコードされていない本文は、500 ではなく invalid_request（400）にする") { env =>
     env.services.flatMap { (_, app) =>
       val raw = Request[IO](Method.POST, Uri.unsafeFromString("/oauth2/token"))
         .withEntity("grant_type=x&scope=openid profile")
@@ -372,7 +354,7 @@ class DeviceSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("拒否すると access_denied. 期限が切れると expired_token（user_code も使えない）") { env =>
+  withEnv("拒否すると access_denied. 期限が切れると expired_token（user_code も使えない）") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -412,7 +394,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("デバイスコードのグラントを選んでいないクライアント・知らないクライアント・使えないスコープは断る") { env =>
+  withEnv("デバイスコードのグラントを選んでいないクライアント・知らないクライアント・使えないスコープは断る") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -436,7 +418,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("user_code の入力にはログインが要る. 誤った入力は利用者ごとに数え、上限を超えると正しいコードも受け付けない") { env =>
+  withEnv("user_code の入力にはログインが要る. 誤った入力は利用者ごとに数え、上限を超えると正しいコードも受け付けない") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -481,7 +463,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("アプリケーションの利用の制限（グループ・多要素認証）は、通常の認可と同じように見る") { env =>
+  withEnv("アプリケーションの利用の制限（グループ・多要素認証）は、通常の認可と同じように見る") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -516,7 +498,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("未完了の要求の件数に上限がある（クライアントごと・全体）. 許可・拒否・期限切れの分は数えない") { env =>
+  withEnv("未完了の要求の件数に上限がある（クライアントごと・全体）. 許可・拒否・期限切れの分は数えない") { env =>
     for {
       _ <- env.services
       ac <- env.client(List(Device))
@@ -569,7 +551,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("マルチドメイン: 確認の URL は要求を受けたホスト名のもの. 確認もトークンも同じホスト名でだけ") { env =>
+  withEnv("マルチドメイン: 確認の URL は要求を受けたホスト名のもの. 確認もトークンも同じホスト名でだけ") { env =>
     for {
       sv <- env.services
       (domains, app) = sv
@@ -606,7 +588,7 @@ class DeviceSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("ループバックのリダイレクト URI: 公開クライアントはポートだけ違ってよい. トークンの交換は、認可で使った値との完全一致") { env =>
+  withEnv("ループバックのリダイレクト URI: 公開クライアントはポートだけ違ってよい. トークンの交換は、認可で使った値との完全一致") { env =>
     given String = Primary
     val verifier = Crypto.randomToken()
     def authorize(app: HttpApp[IO], c: OidcClientConfig, ck: RequestCookie, redirectUri: String): IO[String] =
@@ -687,7 +669,7 @@ class DeviceSpec extends CatsEffectSuite {
         .putHeaders("Host" -> host, "Origin" -> origin, Cookie(ck))
     ).flatMap(r => r.as[Json].attempt.map(j => r -> j.getOrElse(Json.Null)))
 
-  withDb("アカウントの確認: 登録したオリジンにだけ、このブラウザのアカウントと使用中のアカウントを返す") { env =>
+  withEnv("アカウントの確認: 登録したオリジンにだけ、このブラウザのアカウントと使用中のアカウントを返す") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -726,7 +708,7 @@ class DeviceSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("アカウントの確認: 利用を制限したアプリでは、使えないアカウントを allowed = false にし、使用中としても返さない") { env =>
+  withEnv("アカウントの確認: 利用を制限したアプリでは、使えないアカウントを allowed = false にし、使用中としても返さない") { env =>
     given String = Primary
     for {
       sv <- env.services
@@ -748,7 +730,7 @@ class DeviceSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("認可の login_hint: このブラウザでログインしているアカウントの sub なら、それを使用中にしてコードを出す") { env =>
+  withEnv("認可の login_hint: このブラウザでログインしているアカウントの sub なら、それを使用中にしてコードを出す") { env =>
     given String = Primary
     val ru = "https://svc.example.test/auth/callback"
     def authorize(app: HttpApp[IO], c: OidcClientConfig, ck: RequestCookie, hint: String) =

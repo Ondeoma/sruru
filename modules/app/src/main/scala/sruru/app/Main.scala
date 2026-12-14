@@ -192,6 +192,7 @@ object Main extends IOApp.Simple {
           settings,
           new SiteIcon(guardedHttp),
           domains,
+          new UserUpdateStore(xa),
           auth,
           cfg.api
         )

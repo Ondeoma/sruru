@@ -199,5 +199,4 @@ def groupNames(s: State) = s.groups.mapC(gs => GroupTree.flatten(gs).map(_._1.na
 
 <style scoped>
 .narrow-field { max-width: 320px; }
-.savebar { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: .7rem 0; display: flex; gap: 1rem; align-items: center; justify-content: flex-end; }
 </style>

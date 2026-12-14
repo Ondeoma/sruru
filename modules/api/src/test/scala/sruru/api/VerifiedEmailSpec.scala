@@ -1,16 +1,13 @@
 package sruru.api
 
-import sbirds.db.*
 import sbirds.mail.{Mail, Mailer}
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
 import io.circe.Json
 import io.circe.syntax.*
-import munit.CatsEffectSuite
 import org.http4s.*
 import org.http4s.circe.CirceEntityCodec.*
-import org.http4s.client.Client
 import org.http4s.headers.{Authorization, Cookie}
 import org.http4s.implicits.*
 import sruru.core.*
@@ -27,24 +24,7 @@ import java.util.UUID
  * OIDC のクレーム・式（SAML・追加のクレーム）・SCIM・トークンで読む /api/me・パスワードの再設定の宛先を確かめる.
  * DB を使う（TEST_DATABASE_URL がなければ飛ばす）.
  */
-class VerifiedEmailSpec extends CatsEffectSuite {
-
-  private val dbCfg: Option[DbConfig] = sys.env.get("TEST_DATABASE_URL").map(url =>
-    DbConfig(
-      url,
-      sys.env.getOrElse("TEST_DATABASE_USER", "sruru"),
-      sys.env.getOrElse("TEST_DATABASE_PASSWORD", "sruru")
-    )
-  )
-
-  private val xaFixture = ResourceSuiteLocalFixture(
-    "xa",
-    dbCfg.fold(Resource.eval(IO.raiseError[doobie.Transactor[IO]](new RuntimeException("no db"))))(c =>
-      Resource.eval(Database.migrate(c)) *> Database.transactor(c)
-    )
-  )
-
-  override def munitFixtures = if dbCfg.isDefined then List(xaFixture) else Nil
+class VerifiedEmailSpec extends DbSuite {
 
   private val cfg = ApiConfig(publicUrl = "http://localhost:9100", cookieSecure = false)
 
@@ -58,53 +38,21 @@ class VerifiedEmailSpec extends CatsEffectSuite {
 
   /** Main と同じ組み立て（外部への HTTP は使わない. メールは送信待ちの表に入るだけ）. */
   private final class Env(val xa: doobie.Transactor[IO]) {
-    private val http = Client.fromHttpApp[IO](HttpApp.notFound)
-    private val box = Secrets.box("sruru-test-secret-0123456789abcdef", Nil)
-    val users = new UserStore(xa)
-    val sessions = new SessionStore(xa)
-    val factors = new FactorStore(xa)
-    private val apps = new AppStore(xa)
-    private val tokens = new TokenStore(xa)
-    private val settings = new SettingsStore(xa)
-    private val fedStore = new FederationStore(xa)
+    private val s = new TestStack(xa, cfg)
+    val users = s.users
+    val sessions = s.sessions
+    val factors = s.factors
+    import s.settings
     private val mailer = new Mailer { def send(m: Mail): IO[Unit] = IO.unit }
 
     def services: IO[Services] =
-      for {
-        policies <- PolicyService.create(settings)
-        keys <- KeyService.create(tokens, box, "sruru")
-      } yield {
-        val audit = new AuditService(new AuditStore(xa))
-        val mail = new MailService(new MailStore(xa), Some(mailer), cfg)
-        val dir = new Directory(
-          users,
-          new GroupStore(xa),
-          factors,
-          sessions,
-          tokens,
-          policies,
-          new LogoutNotifier(apps, tokens, keys, http, cfg),
-          cfg
+      s.services(Some(mailer)).map(v =>
+        Services(
+          v.claims,
+          v.login,
+          (v.me.routes <+> new ScimRoutes(v.dir, v.policies, v.audit, v.auth, cfg).routes).orNotFound
         )
-        val auth = new SessionAuth(sessions, factors, dir, policies, cfg)
-        val login = new LoginService(dir, sessions, factors, tokens, apps, policies, audit, mail, box, cfg)
-        val me =
-          new MeRoutes(
-            dir,
-            factors,
-            sessions,
-            tokens,
-            apps,
-            login,
-            audit,
-            box,
-            settings,
-            auth,
-            cfg
-          )
-        val scim = new ScimRoutes(dir, policies, audit, auth, cfg)
-        Services(new Claims(dir, apps), login, (me.routes <+> scim.routes).orNotFound)
-      }
+      )
 
     def addr(label: String): String = s"$label-${UUID.randomUUID().toString.take(8)}@example.com"
 
@@ -153,8 +101,8 @@ class VerifiedEmailSpec extends CatsEffectSuite {
       )
   }
 
-  private def withDb(name: String)(body: Env => IO[Unit]): Unit =
-    test(name)(if dbCfg.isEmpty then IO(assume(false, "TEST_DATABASE_URL が未設定")) else body(Env(xaFixture())))
+  private def withEnv(name: String)(body: Env => IO[Unit]): Unit =
+    withDb(name)(xa => body(Env(xa)))
 
   private val now = Instant.now()
   private val application =
@@ -206,7 +154,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
   private def scimEmails(j: Json): List[String] =
     j.hcursor.downField("emails").as[List[Json]].getOrElse(Nil).flatMap(_.hcursor.get[String]("value").toOption)
 
-  withDb("メールを変えた直後のクレームは以前の確認済みのアドレス、確認が済んだら新しいアドレス") { env =>
+  withEnv("メールを変えた直後のクレームは以前の確認済みのアドレス、確認が済んだら新しいアドレス") { env =>
     val (old, next) = (env.addr("old"), env.addr("new"))
     for {
       s <- env.services
@@ -252,7 +200,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("確認済みのアドレスが無い人は、email も email_verified もクレームに載せない") { env =>
+  withEnv("確認済みのアドレスが無い人は、email も email_verified もクレームに載せない") { env =>
     val a = env.addr("unverified")
     for {
       s <- env.services
@@ -280,7 +228,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("SCIM と、トークンで読む /api/me も確認済みのアドレスを返す（返ってきた値を書き戻しても確認待ちは消えない）") { env =>
+  withEnv("SCIM と、トークンで読む /api/me も確認済みのアドレスを返す（返ってきた値を書き戻しても確認待ちは消えない）") { env =>
     val (old, next) = (env.addr("old"), env.addr("new"))
     for {
       s <- env.services
@@ -314,7 +262,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("確認済みの値の決まり: 元のアドレスに戻す・確認済みの取り消し・アドレスの削除・ほかの人による確認") { env =>
+  withEnv("確認済みの値の決まり: 元のアドレスに戻す・確認済みの取り消し・アドレスの削除・ほかの人による確認") { env =>
     val (old, next) = (env.addr("old"), env.addr("new"))
     for {
       s <- env.services
@@ -352,7 +300,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
     } yield ()
   }
 
-  withDb("自分で登録したら、すぐに確認のメール（文字の本文と HTML）を送る") { env =>
+  withEnv("自分で登録したら、すぐに確認のメール（文字の本文と HTML）を送る") { env =>
     val email = env.addr("register")
     env.withPolicies(p => p.copy(branding = p.branding.copy(selfRegistration = true))) {
       for {
@@ -382,7 +330,7 @@ class VerifiedEmailSpec extends CatsEffectSuite {
     }
   }
 
-  withDb("ホスト名で必須にした属性: そのホスト名でだけ、登録で入力を求め、空のままの人にはログインの最後に求める") { env =>
+  withEnv("ホスト名で必須にした属性: そのホスト名でだけ、登録で入力を求め、空のままの人にはログインの最後に求める") { env =>
     val key = "nick_" + UUID.randomUUID().toString.take(8)
     val c = ReqCtx("-", None)
     val pw = "a long passphrase for test 2026!"

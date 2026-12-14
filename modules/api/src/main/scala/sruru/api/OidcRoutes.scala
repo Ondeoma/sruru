@@ -182,9 +182,9 @@ final class OidcRoutes(protected val apps: AppStore,
 
   private def authorize(req: Request[IO])(using h: Here): IO[Response[IO]] =
     params(req).flatMap { p =>
-      p.get("client_id").fold(gate.errorPage("client_id がありません"))(cid =>
+      p.get("client_id").fold(gate.errorPage(ErrorCode.OidcClientIdMissing))(cid =>
         apps.byClientId(cid).flatMap {
-          case None => gate.errorPage("アプリケーションが登録されていません（client_id が違います）")
+          case None => gate.errorPage(ErrorCode.SsoClientUnknown)
           case Some((app, c)) =>
             val redirect = p.get("redirect_uri").orElse(c.redirectUris match {
               case List(one) => Some(one); case _ => None
@@ -192,7 +192,7 @@ final class OidcRoutes(protected val apps: AppStore,
             // 完全一致. 公開クライアント（ネイティブアプリ）のループバックだけ、ポートの違いを許す（RFC 8252 7.3）.
             // 以後は実際に要求された値を使う（認可コードに結び付け、トークンの交換では完全一致で確かめる）
             redirect.filter(RedirectUris.matches(c.redirectUris, _, c.isPublic)) match {
-              case None => gate.errorPage("リダイレクト URI が登録されていません。アプリケーションの設定を確かめてください")
+              case None => gate.errorPage(ErrorCode.OidcRedirectUriUnregistered)
               case Some(ru) =>
                 val mode = p.get("response_mode").filter(_ == "form_post").getOrElse("query")
                 val state = p.get("state").toList.map("state" -> _)
@@ -263,8 +263,8 @@ final class OidcRoutes(protected val apps: AppStore,
         gate.check(req, r, app, opts).flatMap {
           case Gate.Interact(_, e) if prompt("none") => back(e, "画面での操作が必要です")
           case Gate.Interact(path, _) => gate.redirect(path)
-          case Gate.Deny(e, msg) =>
-            if prompt("none") then back(e, msg) else tokens.deleteRequest(r.id) *> gate.errorPage(msg)
+          case d: Gate.Deny =>
+            if prompt("none") then back(d.error, d.message) else tokens.deleteRequest(r.id) *> gate.errorPage(d)
           case Gate.Proceed(bs, _, user, _) if AuthRequests.markedBy(r, "deniedBy", bs, user.id) =>
             back("access_denied", "利用者が許可しませんでした")
           case Gate.Proceed(bs, login, user, m) =>
@@ -311,7 +311,7 @@ final class OidcRoutes(protected val apps: AppStore,
                 } yield res
             }
         }
-      case _ => gate.errorPage("アプリケーションが見つかりません")
+      case _ => gate.errorPage(ErrorCode.AppNotFound)
     }
   }
 
@@ -806,7 +806,7 @@ final class OidcRoutes(protected val apps: AppStore,
 
 object OidcRoutes {
 
-  /** URI のスキームが http・https 以外（ネイティブアプリのカスタムスキーム）なら、そのスキーム. 登録のときの検査（AdminRoutes.validUrl）と同じ形だけ. */
+  /** URI のスキームが http・https 以外（ネイティブアプリのカスタムスキーム）なら、そのスキーム. 登録のときの検査（AdminAppRoutes.validUrl）と同じ形だけ. */
   def customScheme(uri: String): Option[String] =
     Some(uri.takeWhile(_ != ':')).filter(x =>
       uri.startsWith(x + ":") && x.matches("[a-z][a-z0-9+.-]*") && !Set("http", "https")(x)
