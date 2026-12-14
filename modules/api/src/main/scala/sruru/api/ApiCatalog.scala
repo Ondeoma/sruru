@@ -46,6 +46,7 @@ object ApiCatalog {
     Endpoint("GET", "/auth/cert?flow={flowId}", "クライアント証明書でログイン（ブラウザで開く）"),
     Endpoint("GET", "/auth/fed/{slug}/start?flow={flowId}", "外部の IdP でログイン（ブラウザで開く）"),
     Endpoint("GET", "/api/auth-requests/{requestId}", "認可の要求（アプリ名・スコープ） → AuthRequestDto"),
+    Endpoint("GET", "/api/logout-app?client_id=", "ログアウトの確認に出すアプリ（名前・アイコン） → AppBriefDto"),
     Endpoint("POST", "/api/auth-requests/{requestId}/select", "アカウントを選んで続ける SwitchReq → RedirectDto"),
     Endpoint("POST", "/api/consent", "同意する・しない ConsentReq → RedirectDto"),
     Endpoint("POST", "/api/device/verify", "デバイスフロー: 端末に表示されたコードを入力する（ログインが必要） DeviceVerifyReq → RedirectDto"),

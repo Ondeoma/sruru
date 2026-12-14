@@ -5,7 +5,18 @@ object Pages {
 
   /** ログイン・同意などの画面（401 でもログイン画面へ移らない）. */
   val login: List[String] =
-    List("/login", "/choose", "/consent", "/forgot", "/reset-password", "/magic", "/setup", "/error", "/logged-out")
+    List(
+      "/login",
+      "/choose",
+      "/consent",
+      "/forgot",
+      "/reset-password",
+      "/magic",
+      "/setup",
+      "/error",
+      "/logout",
+      "/logged-out"
+    )
 
   /**
    * ログインしていなくても開く画面（ヘッダーを出さない. 画面のブラウザの観測（RUM）も読まない）.

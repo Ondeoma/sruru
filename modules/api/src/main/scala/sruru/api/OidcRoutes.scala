@@ -758,17 +758,22 @@ final class OidcRoutes(protected val apps: AppStore,
           active.filter(_._1.id == l.browserSessionId).map(a => (a._1, l.userId))
         ))
         post = f.get("post_logout_redirect_uri").filter(u => client.exists(c => OidcRoutes.allowedPostLogout(c._2, u)))
+        // アプリの画面から移ってきた（Referer のオリジンが、登録したログアウト後の URI と同じ）. 他のサイトのリンクでは Referer が違う
+        fromApp = post.exists(p => OidcRoutes.cameFrom(req, p))
         res <-
-          if byHint.isEmpty && active.isDefined && req.method == Method.GET then
-            // ヒントで特定できない GET は確認してから（他のサイトに埋め込まれたリンクだけでログアウトさせない）.
-            // 確認のフォームは同じサイトからの POST なので、SameSite=Lax の Cookie が付く
-            formPage(
-              "/oauth2/logout",
-              (f - "id_token_hint" ++ cid.map("client_id" -> _)).toList,
-              Some("ログアウトしますか？"),
-              post
-            )
-          else {
+          if byHint.isEmpty && active.isDefined && req.method == Method.GET && !fromApp then {
+            // ヒントでもアプリの画面からでもない GET は確認してから（他のサイトに埋め込まれたリンクだけでログアウトさせない）.
+            // 確認は画面（/logout）で出す. 確認のフォームは同じサイトからの POST なので、SameSite=Lax の Cookie が付く.
+            // ログアウト後の URI が独自のスキーム（ネイティブアプリ）なら、画面の CSP（form-action）で戻れないので、ここで確認のフォームを返す
+            // ログアウト後の URI は、確かめたものだけを渡す（画面の「キャンセル」で移る先になるので）
+            val keep =
+              (f - "id_token_hint" - "post_logout_redirect_uri" ++ cid.map("client_id" -> _) ++
+                post.map("post_logout_redirect_uri" -> _)).toList
+            if post.exists(u => OidcRoutes.customScheme(u).isDefined) then
+              formPage("/oauth2/logout", keep, Some("ログアウトしますか？"), post)
+            else
+              gate.redirect(Uri(path = Uri.Path.unsafeFromString("/logout")).withQueryParams(keep.toMap).renderString)
+          } else {
             val target = byHint.orElse(active.map(a => (a._1, a._3.id)))
             target.traverse_ {
               (bs, uid) =>
@@ -816,6 +821,25 @@ object OidcRoutes {
    * 公開クライアントが登録したループバックの URI は、リダイレクト URI と同じくポートだけの違いを許す（RFC 8252 7.3. パスは完全一致）.
    * 「同じオリジンなら任意のパス」のほうは、ループバックのポートの違いには広げない（ポートが違えば別のオリジン）.
    */
+  /**
+   * 要求がその URI と同じオリジンの画面から移ってきたか（Referer. 無ければ Origin）. アプリは Referrer-Policy が
+   * strict-origin-when-cross-origin（sbirds の既定）なので、オリジンだけの Referer が付く. rel=noreferrer などで付かなければ false.
+   */
+  def cameFrom(req: Request[IO], uri: String): Boolean = {
+    def originOf(v: String) = scala.util.Try(java.net.URI.create(v.trim)).toOption.filter(x =>
+      x.getScheme != null && x.getHost != null
+    ).map(x =>
+      s"${x.getScheme.toLowerCase}://${x.getHost.toLowerCase}${if x.getPort == -1 then "" else ":" + x.getPort}"
+    )
+    val from =
+      req.headers.get(org.typelevel.ci.CIString("Referer")).orElse(req.headers.get(org.typelevel.ci.CIString("Origin")))
+        .map(_.head.value).filterNot(_ == "null")
+    (from.flatMap(originOf), originOf(uri)) match {
+      case (Some(a), Some(b)) => a == b
+      case _ => false
+    }
+  }
+
   def allowedPostLogout(c: OidcClientConfig, u: String): Boolean =
     RedirectUris.matches(c.postLogoutRedirectUris, u, c.isPublic) ||
       origin(u).exists(o => c.redirectUris.flatMap(origin).contains(o))

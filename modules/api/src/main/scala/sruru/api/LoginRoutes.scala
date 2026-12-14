@@ -60,6 +60,7 @@ final class LoginRoutes(login: LoginService,
     case req @ GET -> Root / "auth" / "fed" / slug / "start" => getAuthFedStart(req, slug)
     case req @ GET -> Root / "auth" / "fed" / slug / "callback" => getAuthFedCallback(req, slug)
     case GET -> Root / "api" / "auth-requests" / UuidVar(id) => getAuthRequest(id)
+    case req @ GET -> Root / "api" / "logout-app" => getLogoutApp(req)
     case req @ POST -> Root / "api" / "auth-requests" / UuidVar(id) / "select" => postAuthRequestSelect(req, id)
     case req @ POST -> Root / "api" / "consent" => postConsent(req)
     case req @ GET -> Root / "api" / "accounts" => getAccounts(req)
@@ -218,6 +219,13 @@ final class LoginRoutes(login: LoginService,
 
   private def getAuthFedCallback(req: Request[IO], slug: String): IO[Response[IO]] =
     fedCallback(req, slug)
+
+  /** ログアウトの確認の画面に出すアプリ（client_id で引く. 名前・アイコンだけ. 無ければ 404）. */
+  private def getLogoutApp(req: Request[IO]): IO[Response[IO]] =
+    req.params.get("client_id").flatTraverse(apps.byClientId).flatMap {
+      case Some((a, _)) => login.appBrief.flatMap(b => Ok(b(a)))
+      case None => err(ErrorCode.AppNotFound)
+    }
 
   private def getAuthRequest(id: UUID): IO[Response[IO]] =
     login.requestDto(id).flatMap(_.fold(err(ErrorCode.LoginRequestExpired))(Ok(_)))

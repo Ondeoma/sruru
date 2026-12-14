@@ -27,6 +27,7 @@ val routes: PathPatternRoutes = List(
   ("/magic", _ => MagicView()),
   ("/setup", _ => SetupView()),
   ("/error", _ => ErrorView()),
+  ("/logout", _ => LogoutView()),
   ("/logged-out", _ => LoggedOutView()),
   ("/verify-email", _ => VerifyEmailView()),
   ("/me", _ => ProfileView()),
