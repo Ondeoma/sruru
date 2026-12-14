@@ -160,12 +160,13 @@ object UserUpdateStore {
     insert(fr"u.app_id = $appId")
 
   /**
-   * グループ（groupIds のどれか）への出入りで使えるかが変わりうる知らせを積む. 対象は userIds が使った、
-   * アクセスを制限していて、そのグループか祖先のグループを許したアプリだけ（子グループのメンバーは親のメンバーでもある）.
+   * グループ（groupIds のどれか）への出入りで、使えるか・ID トークンの groups が変わりうる知らせを積む. 対象は userIds が使った、
+   * アクセスを制限していて、そのグループか祖先のグループを許したアプリ（子グループのメンバーは親のメンバーでもある）と、
+   * groups のクレームを渡すアプリ（groupsApps）.
    */
   def enqueueAccess(groupIds: List[UUID], userIds: List[UUID]): ConnectionIO[Int] =
     if groupIds.isEmpty || userIds.isEmpty then 0.pure[ConnectionIO]
-    else insert(fr"u.user_id = any(${userIds.distinct.toArray}) and" ++ accessApps(groupIds.distinct))
+    else insert(fr"u.user_id = any(${userIds.distinct.toArray}) and" ++ affectedApps(groupIds.distinct))
 
   /** グループ（子グループを含む）のメンバー全員の、そのグループへの出入りの知らせを積む（グループの削除・親の変更）. */
   def enqueueGroupMembers(groupId: UUID): ConnectionIO[Int] =
@@ -174,8 +175,20 @@ object UserUpdateStore {
               union select p.group_id from group_parents p join down on p.parent_id = down.id)
             select m.user_id from group_members m where m.group_id in (select id from down)
             union select d.user_id from group_dynamic_members d where d.group_id in (select id from down)) and""" ++
-        accessApps(List(groupId))
+        affectedApps(List(groupId))
     )
+
+  /** グループへの出入りで知らせるアプリ: アクセスの制限に関わるアプリか、groups のクレームを渡すアプリ. */
+  private def affectedApps(groupIds: List[UUID]): Fragment =
+    fr"(" ++ accessApps(groupIds) ++ fr"or" ++ groupsApps ++ fr")"
+
+  /**
+   * ID トークン・知らせのクレームに groups を入れるアプリ（Claims.build と同じ判定: includeGroups か、groups のスコープを許したもの.
+   * 同意を求めるクライアントは、その人が groups に同意したときだけ）. insert の u（app_usage）・c（oidc_clients）を見る.
+   */
+  private val groupsApps: Fragment =
+    fr"""(c.include_groups or ('groups' = any(c.scopes) and (c.consent <> 'explicit' or exists (
+          select 1 from consents k where k.user_id = u.user_id and k.app_id = u.app_id and 'groups' = any(k.scopes)))))"""
 
   /** アクセスを制限していて、groupIds のどれか（か、その祖先）を許したアプリ. */
   private def accessApps(groupIds: List[UUID]): Fragment =

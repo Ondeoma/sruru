@@ -87,7 +87,9 @@ class UserRevokeSpec extends DbSuite {
                subMode: String = "id",
                restrict: Boolean = false,
                uri: Option[String] = Some("https://rp.example.com/auth/user-events"),
-               enabled: Boolean = true): IO[(Application, OidcClientConfig)] =
+               enabled: Boolean = true,
+               includeGroups: Boolean = false,
+               scopes: List[String] = List("openid", "profile", "email")): IO[(Application, OidcClientConfig)] =
       IO.realTimeInstant.flatMap { now =>
         val id = UUID.randomUUID()
         val slug = "rv-" + id.toString.take(8)
@@ -99,14 +101,14 @@ class UserRevokeSpec extends DbSuite {
           List("https://rp.example.com/auth/callback"),
           Nil,
           List("authorization_code"),
-          List("openid", "profile", "email"),
+          scopes,
           consent,
           subMode,
           "RS256",
           300,
           300,
           3600,
-          false,
+          includeGroups,
           None,
           userUpdateUri = uri
         )
@@ -236,6 +238,47 @@ class UserRevokeSpec extends DbSuite {
       _ <- env.groups.delete(g.id)
       _ <- env.groups.delete(other.id)
       _ <- env.users.delete(u.id)
+    } yield ()
+  }
+
+  withDb("groups を渡すアプリには、制限していなくてもグループの出入り・親の変更を知らせる（groups に同意していない人は除く）") { env =>
+    def groupsOf(g: Got): Set[String] =
+      g.body.hcursor.downField("claims").get[List[String]]("groups").toOption.getOrElse(Nil).toSet
+    for {
+      n <- env.notifier
+      ac <- env.client(includeGroups = true)
+      (a, _) = ac
+      // groups のスコープを持つ、同意を求めるクライアント（groups に同意した人・していない人）
+      sc <- env.client(consent = "explicit", scopes = List("openid", "profile", "groups"))
+      (b, _) = sc
+      // groups を渡さないアプリには積まない（今までどおり）
+      plain <- env.client()
+      parent <- env.groups.create(NewGroup(s"gp-${env.tag}")).map(_.toOption.get)
+      child <- env.groups.create(NewGroup(s"gc-${env.tag}")).map(_.toOption.get)
+      u <- env.user("grp")
+      v <- env.user("grp2")
+      _ <- env.apps.putConsent(u.id, b.id, List("openid", "profile", "groups"))
+      _ <- env.apps.putConsent(v.id, b.id, List("openid", "profile"))
+      _ <- List(u, v).traverse_(x => List(a.id, b.id, plain._1.id).traverse_(id => env.apps.touchUsage(x.id, id, "")))
+      // 子グループに入れる
+      _ <- env.groups.addMember(child.id, u.id) *> env.groups.addMember(child.id, v.id)
+      g1 <- env.deliver(n, a.id)
+      _ = assertEquals(g1.size, 2)
+      _ = assert(g1.forall(g => g.updated && groupsOf(g)(child.name) && !groupsOf(g)(parent.name)), g1)
+      p1 <- env.pending(b.id)
+      _ = assertEquals(p1.map(_.userId), List(u.id))
+      _ <- env.deliver(n, b.id)
+      // 子グループを親の下に付ける: メンバーの groups に親も入る
+      c1 <- env.groups.find(child.id).map(_.get)
+      _ <- env.groups.save(c1.copy(parentIds = List(parent.id))).map(r => assert(r.isRight, r))
+      g2 <- env.deliver(n, a.id)
+      _ = assertEquals(g2.size, 2)
+      _ = assert(g2.forall(g => groupsOf(g)(child.name) && groupsOf(g)(parent.name)), g2)
+      p3 <- env.pending(plain._1.id)
+      _ = assertEquals(p3, Nil)
+      _ <- env.cleanup(a.id, b.id, plain._1.id)
+      _ <- env.groups.delete(child.id) *> env.groups.delete(parent.id)
+      _ <- env.users.delete(u.id) *> env.users.delete(v.id)
     } yield ()
   }
 
