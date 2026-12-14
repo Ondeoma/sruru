@@ -112,7 +112,7 @@ object Main extends IOApp.Simple {
         domains <- Resource.eval(Domains.create(new DomainStore(xa), policies, cfg.api))
         keys <- Resource.eval(KeyService.create(tokens, box, "sruru"))
         _ <- Resource.eval(keys.ensure)
-        pushStore = new sbirds.push.PushStore(xa)
+        pushStore = new sbirds.push.PushStore(xa, Some(box))
         push <- Resource.eval(sbirds.push.PushService.create(pushStore, http, cfg.api.publicUrl, "sruru"))
         audit = new AuditService(auditStore, Some(push))
         mail = new MailService(mails, cfg.smtp.map(new SmtpMailer(_)), cfg.api)
@@ -337,7 +337,7 @@ object Main extends IOApp.Simple {
   }
 
   /**
-   * すべての応答に付けるヘッダー（埋め込み・MIME の推測の禁止）. 画面には CSP も付ける.
+   * すべての応答に付けるヘッダー（埋め込み・MIME の推測の禁止・CSP. 応答が自分で付けたものはそのまま）.
    * 公開の URL が https なら、以後 http で接続させない（Cookie の盗み見・SSL ストリップを防ぐ）.
    */
   private def securityHeaders(https: Boolean)(app: HttpApp[IO]): HttpApp[IO] =
@@ -345,7 +345,6 @@ object Main extends IOApp.Simple {
       SecurityHeaders.Policy(
         hsts = SecurityHeaders.hsts(https, "max-age=31536000; includeSubDomains"),
         csp = Some(pageCsp(req)),
-        cspHtmlOnly = true,
         // マジックリンク・再設定などトークンを URL に載せて開く画面は、Referer を送らない（画面は開いてすぐ URL から消す）
         referrer = Some(
           if sruru.shared.Pages.hasSecretInUrl(req.pathInfo.renderString) then "no-referrer"

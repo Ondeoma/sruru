@@ -63,7 +63,7 @@ trait RouteSupport extends sbirds.http.RouteHelpers {
       case _ => false
     }
 
-  /** CSRF の確認: 画面が付ける専用のヘッダー（X-Sruru）があること（GET・HEAD・OPTIONS は確かめない）. */
+  /** CSRF の確認: 画面が付ける専用のヘッダー（X-Sruru）があること（GET・HEAD は確かめない）. */
   protected val csrfPolicy: Csrf.Policy = RouteSupport.CsrfPolicy
 
   /** ログインの前後の画面（Cookie で動く）からの更新系: 自分の画面からの要求（X-Sruru ヘッダー付き）だけを受ける. */
@@ -139,5 +139,5 @@ trait RouteSupport extends sbirds.http.RouteHelpers {
 }
 
 object RouteSupport {
-  val CsrfPolicy: Csrf.Policy = Csrf.Policy.headerOnly("X-Sruru", Csrf.SafeWithOptions)
+  val CsrfPolicy: Csrf.Policy = Csrf.Policy.headerOnly("X-Sruru")
 }
