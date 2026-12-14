@@ -1,10 +1,8 @@
 package sruru.api
 
 import sbirds.db.*
-import sbirds.shared.AppError
 
 import cats.effect.*
-import org.http4s.*
 import sruru.core.*
 import sruru.db.*
 import sruru.shared.*
@@ -40,27 +38,11 @@ final case class ApiConfig(publicUrl: String,
 
 /** サーバーで組み立てる HTML の画面. */
 object Html {
-  def escape(s: String): String =
-    s.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&#39;")
-
-  /** HTML の応答（CirceEntityCodec の import があっても JSON の文字列にしないよう、Encoder を明示する）. */
-  def response(html: String, csp: String, status: Status = Status.Ok): Response[IO] =
-    Response[IO](status).withEntity(html)(using EntityEncoder.stringEncoder).withContentType(headers.`Content-Type`(
-      MediaType.text.html,
-      Charset.`UTF-8`
-    ))
-      .putHeaders("Content-Security-Policy" -> csp, "Cache-Control" -> "no-store")
+  export sbirds.shared.Html.escape
 }
 
-/** 処理の結果（失敗は AppError: エラーコードと文言）. */
-type Res[A] = IO[Either[AppError, A]]
-
-object Res {
-  def ok[A](a: A): Res[A] = IO.pure(Right(a))
-  def fail[A](e: AppError): Res[A] = IO.pure(Left(e))
-  def fail[A](code: ErrorCode, detail: String | Null = null): Res[A] = IO.pure(Left(AppError(code, Option(detail))))
-  def fromOption[A](o: Option[A], f: => AppError): Either[AppError, A] = o.toRight(f)
-}
+/** 処理の結果（失敗は AppError: エラーコードと文言. sbirds.http.Res）. */
+export sbirds.http.Res
 
 /** 直近のログイン（本人の重要な変更の前に求める）. */
 object RecentAuth {

@@ -116,18 +116,12 @@ object SiteIcon {
   }
 
   /** 画像の種類（先頭のバイトで判定. ヘッダーは信用しない）. */
-  def sniff(b: Array[Byte]): Option[String] = {
-    def starts(sig: Int*): Boolean = b.length >= sig.length && sig.indices.forall(i => (b(i) & 0xff) == sig(i))
-    if starts(0x89, 0x50, 0x4e, 0x47) then Some("image/png")
-    else if starts(0xff, 0xd8, 0xff) then Some("image/jpeg")
-    else if starts(0x47, 0x49, 0x46, 0x38) then Some("image/gif")
-    else if b.length >= 12 && starts(0x52, 0x49, 0x46, 0x46) &&
-      new String(b.slice(8, 12), StandardCharsets.US_ASCII) == "WEBP"
-    then Some("image/webp")
-    else if starts(0x00, 0x00, 0x01, 0x00) then Some("image/x-icon")
-    else {
-      val t = new String(b.take(2048), StandardCharsets.UTF_8).trim.toLowerCase
-      Option.when((t.startsWith("<svg") || t.startsWith("<?xml")) && t.contains("<svg"))(Svg)
+  def sniff(b: Array[Byte]): Option[String] =
+    sbirds.shared.ImageType.detect(b).orElse {
+      if b.length >= 4 && b(0) == 0 && b(1) == 0 && b(2) == 1 && b(3) == 0 then Some("image/x-icon")
+      else {
+        val t = new String(b.take(2048), StandardCharsets.UTF_8).trim.toLowerCase
+        Option.when((t.startsWith("<svg") || t.startsWith("<?xml")) && t.contains("<svg"))(Svg)
+      }
     }
-  }
 }

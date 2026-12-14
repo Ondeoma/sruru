@@ -97,7 +97,7 @@ final class OAuthRoutes(store: OAuthStore, dir: Directory, val auth: SessionAuth
          |.actions{display:flex;gap:.6rem;justify-content:flex-end;margin-top:1.2rem}button{font:inherit;border-radius:8px;padding:.5rem 1.1rem;cursor:pointer;
          |border:1px solid #cbd5e1;background:transparent;color:inherit}button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
          |ul{padding-left:1.2rem;margin:.4rem 0;line-height:1.7}code{font-size:.85em}</style></head><body><div class="card"><div class="logo">sruru</div>$body</div></body></html>""".stripMargin
-    IO.pure(Html.response(html, Csp, status))
+    IO.pure(sbirds.http.HttpParts.html(html, status, Some(Csp), noStore = true))
   }
 
   private def errorPage(msg: String): IO[Response[IO]] =

@@ -19,15 +19,12 @@ trait RouteSupport extends sbirds.http.RouteHelpers {
 
   protected def bodyInvalid: sbirds.shared.ErrorCode = ErrorCode.RequestBodyInvalid
 
-  /** エラーの応答（コード付きでログに出る. キャッシュさせない）. detail を省くとコードの既定の文言. */
-  protected def err(code: ErrorCode, detail: String | Null = null): IO[Response[IO]] =
-    fail(AppError(code, Option(detail)))
-
   /**
+   * 失敗の応答（err もこれを通る. キャッシュさせない）.
    * 直近のログインが必要なとき（ReauthRequired）は、画面がログインの画面へ移るよう X-Sruru-Reauth: 1 を付ける.
    * 多要素でのログインが必要なとき（MfaReauthRequired）は X-Sruru-Reauth: mfa（多要素認証の追加へ移る）.
    */
-  protected def fail(e: AppError): IO[Response[IO]] =
+  override protected def fail(e: AppError): IO[Response[IO]] =
     Errors.respond(e).map { r =>
       val r2 = r.putHeaders("Cache-Control" -> "no-store")
       e.code match {
@@ -37,9 +34,7 @@ trait RouteSupport extends sbirds.http.RouteHelpers {
       }
     }
 
-  protected def respond[A](r: Res[A])(f: A => IO[Response[IO]]): IO[Response[IO]] = r.flatMap(_.fold(fail, f))
-
-  protected def okJson[A: Encoder](r: Res[A]): IO[Response[IO]] =
+  override protected def okJson[A: Encoder](r: Res[A]): IO[Response[IO]] =
     respond(r)(a => Ok(a).map(_.putHeaders("Cache-Control" -> "no-store")))
 
   protected def noContent(r: Res[Unit]): IO[Response[IO]] = respond(r)(_ => NoContent())

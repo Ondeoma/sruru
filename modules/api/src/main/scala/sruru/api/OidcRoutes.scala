@@ -120,7 +120,11 @@ final class OidcRoutes(protected val apps: AppStore,
       s"""<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
          |<title>sruru</title></head><body>$body</body></html>""".stripMargin
     val schemes = (action :: after.toList).flatMap(OidcRoutes.customScheme).distinct.map(x => s" $x:").mkString
-    IO.pure(Html.response(html, s"default-src 'none'; script-src 'nonce-$nonce'; form-action *$schemes"))
+    IO.pure(sbirds.http.HttpParts.html(
+      html,
+      csp = Some(s"default-src 'none'; script-src 'nonce-$nonce'; form-action *$schemes"),
+      noStore = true
+    ))
   }
 
   // ------------------------------------------------------------------ メタデータ

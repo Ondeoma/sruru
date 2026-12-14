@@ -4,6 +4,7 @@ import cats.syntax.all.*
 import io.circe.Json
 import sruru.core.*
 import sruru.shared.UserReq
+import sbirds.shared.Csv
 
 /**
  * CSV でのユーザーの一括登録の、行の読み取り. 1 行目は見出し（列の順は自由. 日本語・英語のどちらでもよい）.
@@ -70,7 +71,7 @@ object UserImport {
 
   /** CSV を行にする. 見出しが読めなければ Left. */
   def parse(text: String, defs: List[AttributeDef]): Either[String, List[Row]] =
-    Csv.parse(text) match {
+    Csv.parseNumbered(text).filter((_, r) => Csv.nonBlank(r)) match {
       case Nil => Left("CSV が空です")
       case (_, header) :: body =>
         header.traverse(column(_, defs)).flatMap { cols =>

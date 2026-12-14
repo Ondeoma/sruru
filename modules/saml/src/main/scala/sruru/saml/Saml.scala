@@ -412,15 +412,7 @@ object Saml {
 
   // ------------------------------------------------------------------ HTML
 
-  private def html(s: String): String =
-    s.flatMap {
-      case '&' => "&amp;"
-      case '<' => "&lt;"
-      case '>' => "&gt;"
-      case '"' => "&quot;"
-      case '\'' => "&#39;"
-      case c => c.toString
-    }
+  private def html(s: String): String = sbirds.shared.Html.escape(s)
 
   /** 自動で POST するページ. */
   def postForm(action: String, field: String, xml: String, relayState: Option[String], nonce: String): String = {

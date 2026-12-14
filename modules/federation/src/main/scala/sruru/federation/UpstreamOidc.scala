@@ -105,7 +105,9 @@ final class UpstreamOidc(http: Client[IO]) {
   def exchange(cfg: UpstreamConfig, code: String, verifier: String, nonce: String, now: Instant): IO[UpstreamIdentity] =
     for {
       m <- discover(cfg)
-      req = Request[IO](Method.POST, m.tokenEndpoint).withEntity(
+      tok <- HttpUtil.token(
+        http,
+        m.tokenEndpoint,
         UrlForm(
           "grant_type" -> "authorization_code",
           "code" -> code,
@@ -113,13 +115,13 @@ final class UpstreamOidc(http: Client[IO]) {
           "client_id" -> cfg.clientId,
           "client_secret" -> cfg.clientSecret,
           "code_verifier" -> verifier
-        )
+        ),
+        "トークンの取得"
       )
-      tok <- HttpUtil.json(http, req, "トークンの取得")
-      idToken <- IO.fromOption(tok.hcursor.get[String]("id_token").toOption)(err("トークンの応答に ID トークンがありません"))
+      idToken <- IO.fromOption(tok.idToken)(err("トークンの応答に ID トークンがありません"))
       claims <- verifySignature(m, idToken)
       _ <- IO.fromEither(UpstreamOidc.validate(claims, m.issuer, cfg, nonce, now).leftMap(err))
-      merged <- withUserinfo(m, cfg, claims, tok.hcursor.get[String]("access_token").toOption)
+      merged <- withUserinfo(m, cfg, claims, Some(tok.access))
       id <- IO.fromEither(UpstreamOidc.identity(merged, cfg.subjectClaim).leftMap(err))
     } yield id
 

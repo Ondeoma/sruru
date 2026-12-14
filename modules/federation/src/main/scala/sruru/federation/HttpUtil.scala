@@ -1,6 +1,6 @@
 package sruru.federation
 
-import cats.effect.IO
+import cats.effect.{IO, Resource}
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.parser.parse
@@ -63,6 +63,26 @@ private[federation] object HttpUtil {
   def json(http: Client[IO], req: Request[IO], what: String): IO[Json] =
     run(http, req).flatMap(res =>
       if res.status.isSuccess then parseJson(what, res) else IO.raiseError(failure(what, res))
+    )
+
+  /**
+   * トークンの入口に頼む（sbirds.auth.OAuthToken. 応答は MaxBody まで）. 429・503 は run と同じく送り直す.
+   * 失敗は FederationError（what に失敗しました: 理由）.
+   */
+  def token(http: Client[IO], u: Uri, form: UrlForm, what: String): IO[sbirds.auth.TokenResponse] =
+    sbirds.auth.OAuthToken.send(retrying(http), u, form, timeout = TokenTimeout, maxBytes = MaxBody).flatMap(r =>
+      IO.fromEither(r.leftMap(e => new FederationError(s"$what に失敗しました: $e")))
+    )
+
+  /** 送り直しの待ちを含めたトークンの要求の上限. */
+  val TokenTimeout: FiniteDuration = MaxWait * (MaxRetries + 1)
+
+  /** run で送るクライアント（429・503 の送り直し付き. 本文は読み切ってから渡す）. 送り直すので、要求の本文は読み直せるものに限る. */
+  def retrying(http: Client[IO]): Client[IO] =
+    Client[IO](req =>
+      Resource.eval(run(http, req)).map(r =>
+        Response[IO](r.status).withHeaders(r.headers).withBodyStream(fs2.Stream.emits(r.body.toSeq))
+      )
     )
 
   def bearer(req: Request[IO], token: String): Request[IO] =

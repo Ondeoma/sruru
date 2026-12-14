@@ -6,6 +6,7 @@ import io.circe.Json
 import io.circe.syntax.*
 import org.http4s.*
 import org.http4s.client.Client
+import scala.concurrent.duration.*
 
 /** Microsoft Entra ID（Microsoft Graph. クライアント資格情報）. */
 final class EntraDirectory(http: Client[IO],
@@ -14,24 +15,25 @@ final class EntraDirectory(http: Client[IO],
                            clientSecret: String,
                            graphBase: String = "https://graph.microsoft.com",
                            loginBase: String = "https://login.microsoftonline.com") extends DirectorySource {
-  private val tokens = TokenCache(requestToken)
+  // アクセストークンを期限（の 60 秒前）まで使い回す
+  private val tokens = new sbirds.auth.TokenCache[Unit, String](margin = 60.seconds)
+  private def accessToken: IO[String] = tokens.getOrIssue(())(requestToken.map((t, sec) => (t, sec.seconds)))
 
   private def requestToken: IO[(String, Long)] =
     for {
       u <- HttpUtil.uri(loginBase.stripSuffix("/")).map(_ / tenantId / "oauth2" / "v2.0" / "token")
-      j <- HttpUtil.json(
+      t <- HttpUtil.token(
         http,
-        Request[IO](Method.POST, u).withEntity(UrlForm(
+        u,
+        UrlForm(
           "grant_type" -> "client_credentials",
           "client_id" -> clientId,
           "client_secret" -> clientSecret,
           "scope" -> "https://graph.microsoft.com/.default"
-        )),
+        ),
         "Entra のアクセストークンの取得"
       )
-      t <-
-        IO.fromOption(j.hcursor.get[String]("access_token").toOption)(new FederationError("Entra の応答にアクセストークンがありません"))
-    } yield (t, j.hcursor.get[Long]("expires_in").getOrElse(3600L))
+    } yield (t.access, t.expiresIn.getOrElse(3600L))
 
   private def graph(pathAndQuery: String): IO[Uri] = HttpUtil.uri(graphBase.stripSuffix("/") + pathAndQuery)
 
@@ -53,7 +55,7 @@ final class EntraDirectory(http: Client[IO],
 
   def fetch: IO[DirSnapshot] =
     for {
-      token <- tokens.token
+      token <- accessToken
       uu <- graph("/v1.0/users?$select=" + EntraDirectory.UserFields + "&$top=999")
       us <- paged(token, "Entra の利用者の取得", uu)
       users = us.flatMap(EntraDirectory.toUser)
@@ -78,7 +80,7 @@ final class EntraDirectory(http: Client[IO],
 
   def photo(u: DirUser): IO[Option[(Array[Byte], String)]] =
     for {
-      token <- tokens.token
+      token <- accessToken
       pu <- graph(s"/v1.0/users/${Uri.pathEncode(u.externalId)}/photo/$$value")
       res <- HttpUtil.run(http, HttpUtil.bearer(Request[IO](Method.GET, pu), token))
       out <-

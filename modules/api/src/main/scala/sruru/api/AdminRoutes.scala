@@ -12,6 +12,7 @@ import sruru.db.*
 import sruru.saml.Saml
 import sruru.security.*
 import sbirds.auth.SecretBox
+import sbirds.shared.Csv
 import sruru.shared.*
 
 import java.time.Instant
@@ -1022,7 +1023,7 @@ final class AdminRoutes(dir: Directory,
           r.userAgent.getOrElse(""),
           r.success.toString,
           r.detail.noSpaces
-        ).map(Csv.cell).mkString(",") + "\n"
+        ).map(Csv.quoted).mkString(",") + "\n"
       }
       audited(audit, req, p, "audit.export", None) *>
         IO.pure(
@@ -1748,9 +1749,9 @@ final class AdminRoutes(dir: Directory,
 
   private def auditQuery(req: Request[IO]): AuditQuery = {
     def instant(s: String) = scala.util.Try(Instant.parse(s)).toOption.orElse(scala.util.Try(
-      java.time.LocalDateTime.parse(s).atZone(java.time.ZoneId.of("Asia/Tokyo")).toInstant
+      java.time.LocalDateTime.parse(s).atZone(sbirds.http.TimeZones.DefaultZone).toInstant
     ).toOption).orElse(scala.util.Try(java.time.LocalDate.parse(s).atStartOfDay(
-      java.time.ZoneId.of("Asia/Tokyo")
+      sbirds.http.TimeZones.DefaultZone
     ).toInstant).toOption)
     AuditQuery(
       param(req, "q"),

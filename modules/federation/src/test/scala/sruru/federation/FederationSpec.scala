@@ -353,18 +353,24 @@ class FederationSpec extends CatsEffectSuite {
 
   // ------------------------------------------------------------------ Entra
 
-  test("Entra: トークンの要求・nextLink のページ送り・transitiveMembers・写真なし・429 の再送") {
+  test("Entra: トークンの要求・nextLink のページ送り・transitiveMembers・写真なし・429・503 の再送") {
     for {
       form <- Ref.of[IO, Option[UrlForm]](None)
       throttled <- Ref.of[IO, Boolean](false)
+      tokenCalls <- Ref.of[IO, Int](0)
       seen <- Ref.of[IO, List[String]](Nil)
       app = HttpApp[IO] { req =>
         val q = req.uri.query.params
         seen.update(req.uri.renderString :: _) >>
           (path(req) match {
             case "/tid-1/oauth2/v2.0/token" =>
-              req.as[UrlForm].flatMap(f => form.set(Some(f))) >>
-                ok(Json.obj("access_token" -> "eat".asJson, "expires_in" -> 3599.asJson))
+              tokenCalls.getAndUpdate(_ + 1).flatMap { n =>
+                if n == 0 then
+                  IO.pure(Response[IO](Status.ServiceUnavailable).putHeaders(Header.Raw(CIString("Retry-After"), "0")))
+                else
+                  req.as[UrlForm].flatMap(f => form.set(Some(f))) >>
+                    ok(Json.obj("access_token" -> "eat".asJson, "expires_in" -> 3599.asJson))
+              }
             case _ if !auth(req).contains("Bearer eat") => IO.pure(Response[IO](Status.Unauthorized))
             case "/v1.0/users" =>
               throttled.getAndSet(true).flatMap { done =>
@@ -425,7 +431,9 @@ class FederationSpec extends CatsEffectSuite {
       p1 <- src.photo(snap.users.head)
       p2 <- src.photo(snap.users(1))
       urls <- seen.get
+      tc <- tokenCalls.get
     } yield {
+      assertEquals(tc, 2)
       assertEquals(f.flatMap(_.getFirst("grant_type")), Some("client_credentials"))
       assertEquals(f.flatMap(_.getFirst("scope")), Some("https://graph.microsoft.com/.default"))
       assertEquals(f.flatMap(_.getFirst("client_id")), Some("cid"))

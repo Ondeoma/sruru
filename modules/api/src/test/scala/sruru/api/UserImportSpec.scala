@@ -2,6 +2,7 @@ package sruru.api
 
 import sbirds.db.*
 import sbirds.mail.{Mail, Mailer}
+import sbirds.shared.Csv
 import cats.effect.*
 import cats.syntax.all.*
 import doobie.implicits.*
@@ -49,11 +50,11 @@ class UserImportParseSpec extends munit.FunSuite {
   }
 
   test("書き出すセルは、式として動く値（先頭の空白・タブ・改行の後も）に ' を付ける") {
-    assertEquals(Csv.cell("=1+1"), "\"'=1+1\"")
-    assertEquals(Csv.cell("\t=cmd"), "\"'\t=cmd\"")
-    assertEquals(Csv.cell(" @x"), "\"' @x\"")
-    assertEquals(Csv.cell("a\"b"), "\"a\"\"b\"")
-    assertEquals(Csv.cell("山田"), "\"山田\"")
+    assertEquals(Csv.quoted("=1+1"), "\"'=1+1\"")
+    assertEquals(Csv.quoted("\t=cmd"), "\"'\t=cmd\"")
+    assertEquals(Csv.quoted(" @x"), "\"' @x\"")
+    assertEquals(Csv.quoted("a\"b"), "\"a\"\"b\"")
+    assertEquals(Csv.quoted("山田"), "\"山田\"")
   }
 
   test("見出しの誤り（分からない列・ユーザー名の列がない・同じ列が2つ・行がない）は全体を誤りにする") {

@@ -14,6 +14,7 @@ import java.security.interfaces.RSAPrivateCrtKey
 import java.security.spec.{PKCS8EncodedKeySpec, RSAPublicKeySpec}
 import java.security.{KeyFactory, PrivateKey}
 import java.util.Base64
+import scala.concurrent.duration.*
 
 object GoogleDirectory {
   val Scopes: List[String] = List(
@@ -67,7 +68,9 @@ final class GoogleDirectory(http: Client[IO],
                             adminBase: String = "https://admin.googleapis.com") extends DirectorySource {
   private lazy val account = GoogleDirectory.parseServiceAccount(serviceAccountJson)
 
-  private val tokens = TokenCache(requestToken)
+  // アクセストークンを期限（の 60 秒前）まで使い回す
+  private val tokens = new sbirds.auth.TokenCache[Unit, String](margin = 60.seconds)
+  private def accessToken: IO[String] = tokens.getOrIssue(())(requestToken.map((t, sec) => (t, sec.seconds)))
 
   /** JWT による認可（RFC 7523）. sub に管理者を入れてドメイン全体の委任を使う. */
   private def requestToken: IO[(String, Long)] =
@@ -84,16 +87,13 @@ final class GoogleDirectory(http: Client[IO],
       )
       jwt = Jose.sign(SigningKey(sa.privateKeyId, "RS256", sa.privateKey, sa.publicKey, None), claims)
       u <- HttpUtil.uri(sa.tokenUri)
-      j <- HttpUtil.json(
+      t <- HttpUtil.token(
         http,
-        Request[IO](Method.POST, u).withEntity(
-          UrlForm("grant_type" -> "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion" -> jwt)
-        ),
+        u,
+        UrlForm("grant_type" -> "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion" -> jwt),
         "Google のアクセストークンの取得"
       )
-      t <-
-        IO.fromOption(j.hcursor.get[String]("access_token").toOption)(new FederationError("Google の応答にアクセストークンがありません"))
-    } yield (t, j.hcursor.get[Long]("expires_in").getOrElse(3600L))
+    } yield (t.access, t.expiresIn.getOrElse(3600L))
 
   private def base: IO[Uri] = HttpUtil.uri(adminBase.stripSuffix("/")).map(_ / "admin" / "directory" / "v1")
 
@@ -108,7 +108,7 @@ final class GoogleDirectory(http: Client[IO],
 
   def fetch: IO[DirSnapshot] =
     for {
-      token <- tokens.token
+      token <- accessToken
       b <- base
       us <- paged(
         token,
@@ -148,7 +148,7 @@ final class GoogleDirectory(http: Client[IO],
     if u.photoUrl.isEmpty then IO.pure(None)
     else
       for {
-        token <- tokens.token
+        token <- accessToken
         b <- base
         res <- HttpUtil.run(
           http,

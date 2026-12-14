@@ -149,10 +149,7 @@ final class LoginService(dir: Directory,
 
   /** 同じサイトの中のパスだけ（制御文字・空白・バックスラッシュを含むものは、ブラウザが //外部 と解釈しうるので拒否する）. */
   private def safeReturn(s: Option[String]): Option[String] =
-    s.filter(r =>
-      r.startsWith("/") && !r.startsWith("//") && r.length <= 2000 &&
-        r.forall(ch => ch > ' ' && ch != '\\' && ch != '\u007f')
-    )
+    s.filter(r => sbirds.shared.SafePath.isLocal(r) && r.length <= 2000 && !r.contains(' '))
 
   def start(c: ReqCtx, bs: BrowserSession, req: LoginStartReq, current: Option[(Login, User)]): Res[FlowDto] =
     for {
