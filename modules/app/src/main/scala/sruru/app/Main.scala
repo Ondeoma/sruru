@@ -3,8 +3,6 @@ package sruru.app
 import sbirds.db.*
 import sruru.core.ErrorCode
 
-import sbirds.shared.AppError
-
 import sbirds.http.{BodyLimit, Env, Errors, Health, RateLimit, SecurityHeaders, Spa}
 import sbirds.net.NetGuard
 
@@ -17,7 +15,7 @@ import fs2.io.net.tls.TLSParameters
 import org.http4s.*
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.server.EmberServerBuilder
-import org.http4s.server.middleware.ErrorHandling
+import sbirds.http.ServerTls.buildWithTls
 import sruru.api.*
 import sruru.db.*
 import sbirds.mail.{SmtpConfig, SmtpMailer}
@@ -244,10 +242,7 @@ object Main extends IOApp.Simple {
         // 要求ごとに、アクセスしたホスト名からドメインを決める（ポリシー・公開 URL・セッションがそれに従う）
         httpApp <- HttpTelemetry(
           securityHeaders(cfg.api.cookieSecure)(
-            domains.middleware(ErrorHandling.Custom.recoverWith(BodyLimit(
-              2L * 1024 * 1024,
-              ErrorCode.RequestTooLarge
-            )(all).orNotFound)(handler))
+            domains.middleware(recovered(BodyLimit(2L * 1024 * 1024, ErrorCode.RequestTooLarge)(all).orNotFound))
           ),
           tracedPrefixes
         )
@@ -256,7 +251,7 @@ object Main extends IOApp.Simple {
           .withPort(Port.fromInt(cfg.port).getOrElse(port"8080"))
           .withShutdownTimeout(5.seconds)
           .withHttpApp(httpApp)
-          .build
+          .buildWithTls
         _ <- cfg.tls.traverse_ { t =>
           // クライアント証明書を求める（提示しなくても接続はできる. 証明書でのログインのときだけ使う）
           Resource.eval(Network[IO].tlsContext.fromKeyStoreFile(
@@ -316,13 +311,16 @@ object Main extends IOApp.Simple {
       e => sbirds.observe.Log.report(ErrorCode.HealthCheckFailed, e.getMessage, e)
     )
 
-  private val handler: PartialFunction[Throwable, IO[Response[IO]]] = {
-    case e: AppError => Errors.respond(e)
-    case e: OAuthFailure => IO.pure(OAuthEndpoint.response(e.error))
-    // 読めない本文（フォーム・JSON）: パーサーの文言は返さない（ログには cause として出る）
-    case e: MessageFailure => Errors.respond(AppError(ErrorCode.RequestBodyUnreadable, None, Some(e)))
-    case e => Errors.respond(AppError(ErrorCode.Unexpected, None, Some(e)))
-  }
+  /**
+   * 処理の中で起きた例外の応答（Errors.recovered）. OAuth のエンドポイントの失敗は OAuth の形のエラー（RFC 6749）で返す.
+   * 読めない本文（フォーム・JSON）は 400（パーサーの文言は返さない. ログには cause として出る）、それ以外は 500.
+   */
+  private def recovered(app: HttpApp[IO]): HttpApp[IO] =
+    Errors.recovered(
+      cats.data.Kleisli(req => app.run(req).recover { case e: OAuthFailure => OAuthEndpoint.response(e.error) }),
+      ErrorCode.RequestBodyUnreadable,
+      ErrorCode.Unexpected
+    )
 
   /** RUM の読み込み先（CSP の script-src・connect-src に足す. 未設定なら足さない）. */
   private lazy val rumOrigin: Option[String] = RumRoutes.origin
