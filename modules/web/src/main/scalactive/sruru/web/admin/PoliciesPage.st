@@ -130,7 +130,7 @@ def groupNames(s: State) = s.groups.mapC(gs => GroupTree.flatten(gs).map(_._1.na
         </div>
         <label class="field narrow-field"><span>メールのコードの有効期間（分）</span><input type="number" min="1" v-model="s.emailMinutes"></label>
         <label class="field narrow-field"><span>同じブラウザで2段階認証を省略できる日数（0 で省略しない）</span><input type="number" min="0" max="365" v-model="s.rememberDays"></label>
-        <p class="small muted">ログインの2段階目で「このブラウザでは省略する」を選ぶと、その日数のあいだ、同じブラウザでは2つ目の要素を求めません（パスワードは毎回求めます）。アプリが多要素認証を求めるときは省略しません。</p>
+        <p class="small muted">ログインの2段階目で「このブラウザでは省略する」を選ぶと、その日数のあいだ、同じブラウザでは2つ目の要素を求めません（パスワードは毎回求めます）。アプリが多要素認証を求めるときと、管理者のログインでは省略しません。</p>
       </section>
 
       <section class="panel">
