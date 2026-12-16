@@ -4,6 +4,7 @@ import cats.effect.*
 import cats.syntax.all.*
 import io.circe.Json
 import io.circe.syntax.*
+import sruru.core.ErrorCode
 import sruru.db.*
 import sruru.security.*
 import sbirds.auth.SecretBox
@@ -35,11 +36,23 @@ final class KeyService(store: TokenStore,
     )
   }
 
-  /** 使用中の鍵がなければ作る（複数ノードが同時に起動しても1つだけ）. */
+  /**
+   * 方式ごとに、使える（今の APP_SECRET で開ける）使用中の鍵がなければ作る（複数ノードが同時に起動しても1つだけ）.
+   * 開けない鍵（APP_SECRET を変えて、前の値を APP_SECRET_PREVIOUS に入れていないなど）は無いものとして、新しい鍵を作る.
+   * 作った鍵が使用中になり、開けない鍵は使用中でなくなる（消しはしない. APP_SECRET を戻せば、その鍵で出したトークンも確かめられる）.
+   */
   def ensure: IO[Unit] =
     store.withKeyLock(store.keysC.flatMap { ks =>
-      Jose.SigningAlgs.filterNot(a => ks.exists(k => k.alg == a && k.active && k.retiredAt.isEmpty))
-        .traverse_(a => store.addKeyC(generate(a)))
+      val live = ks.filter(k => k.active && k.retiredAt.isEmpty)
+      Jose.SigningAlgs.filterNot(a => live.exists(k => k.alg == a && decode(k).isDefined)).traverse { a =>
+        store.addKeyC(generate(a)).as(a -> live.filter(_.alg == a).map(_.kid))
+      }
+    }).flatMap(_.traverse_ {
+      case (a, unreadable) if unreadable.nonEmpty =>
+        // RS256 は SAML の署名の証明書も変わるので、SAML のアプリには新しい証明書（メタデータ）を入れ直してもらう
+        val saml = if a == "RS256" then "（SAML の証明書も変わりました）" else ""
+        sbirds.observe.Log.report(ErrorCode.SigningKeyReplaced, s"$a: 開けない鍵 ${unreadable.mkString(",")}$saml")
+      case _ => IO.unit
     }) *> cache.set(None)
 
   private def decode(k: StoredKey): Option[SigningKey] =
@@ -70,16 +83,23 @@ final class KeyService(store: TokenStore,
         }
     }
 
+  /**
+   * その方式の使用中の鍵. 無ければ（開けない鍵だけのときも）作ってから使う. それでも無い方式（一覧に無い方式）だけ、
+   * 知らせたうえで RS256 にする. ほかの方式の鍵で黙って署名しない（受け取る側が確かめられなくなる）.
+   */
   def active(alg: String): IO[SigningKey] =
-    all.flatMap { ks =>
-      ks.find((s, _) => s.active && s.alg == alg).orElse(
-        ks.find((s, _) => s.active && s.alg == "RS256")
-      ).map(_._2) match {
-        case Some(k) => IO.pure(k)
-        case None => ensure *>
-            all.flatMap(_.find(_._1.active).map(_._2).liftTo[IO](new IllegalStateException("署名鍵を用意できません")))
-      }
+    pick(alg).flatMap {
+      case Some(k) => IO.pure(k)
+      case None => ensure *> pick(alg).flatMap {
+          case Some(k) => IO.pure(k)
+          case None => pick("RS256").flatMap(_.liftTo[IO](new IllegalStateException("署名鍵を用意できません"))).flatTap(_ =>
+              sbirds.observe.Log.report(ErrorCode.SigningAlgFallback, alg)
+            )
+        }
     }
+
+  private def pick(alg: String): IO[Option[SigningKey]] =
+    all.map(_.collectFirst { case (s, k) if s.active && s.alg == alg => k })
 
   /** SAML の署名に使う鍵（証明書つきの RS256）. */
   def saml: IO[SigningKey] = active("RS256")

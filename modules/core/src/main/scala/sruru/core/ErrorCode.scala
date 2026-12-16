@@ -195,6 +195,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case UserUpdateNotifyPaused
     extends ErrorCode("SRURU-9205", 503, "続けて失敗したため、アプリケーションへの利用者の情報の変更の通知を一時的に止めました")
   case DynamicGroupsFailed extends ErrorCode("SRURU-9203", 500, "動的なグループの計算に失敗しました")
+  case SigningKeyReplaced extends ErrorCode("SRURU-9206", 500, "署名鍵を開けないので、新しい鍵を作りました")
+  case SigningAlgFallback extends ErrorCode("SRURU-9207", 500, "求められた方式の署名鍵が無いので、RS256 で署名しました")
   case DatabaseNotReady extends ErrorCode("SRURU-9301", 500, "データベースに接続できません")
   case HealthCheckFailed extends ErrorCode("SRURU-9302", 500, "ヘルスチェックでデータベースに接続できません")
 }

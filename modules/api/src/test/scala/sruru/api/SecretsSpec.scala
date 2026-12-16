@@ -123,4 +123,34 @@ class SecretsSpec extends DbSuite {
   /** 外部の IdP の列だけを書き直す（ほかのテストの行は前の鍵で開けないため、ログを出さないように絞る）. */
   private def rewrapClientSecrets(xa: Transactor[IO], b: sbirds.auth.SecretBox): IO[Unit] =
     sbirds.http.SecretRewrap.column(xa, b, Secrets.columns.find(_.column == "client_secret_enc").get).void
+
+  test("開けない署名鍵は無いものとして作り直し、ほかの方式の鍵で黙って署名しない") {
+    assume(dbCfg.isDefined, "TEST_DATABASE_URL がありません")
+    val xa = xaFixture()
+    val store = new TokenStore(xa)
+    // 別の APP_SECRET で作った鍵だけがある状態（ML-DSA-65 だけは今の鍵で開ける）を、テストの間だけ作る
+    val other = Secrets.box("sruru-other-secret-0123456789abcdef", Nil)
+    for {
+      before <- sql"select kid from signing_keys where active".query[String].to[List].transact(xa)
+      _ <- sql"update signing_keys set active = false where active".update.run.transact(xa)
+      old <- KeyService.create(store, other, "sruru")
+      _ <- old.rotate("RS256") *> old.rotate("ES256")
+      keys <- KeyService.create(store, box, "sruru")
+      _ <- keys.rotate("ML-DSA-65")
+      rs <- keys.active("RS256")
+      es <- keys.active("ES256")
+      ml <- keys.active("ML-DSA-65")
+      live <- sql"select kid, alg, private_enc from signing_keys where active".query[(String, String, String)].to[List]
+        .transact(xa)
+      // 元に戻す（このテストで作った鍵を消し、前の使用中の鍵を戻す）
+      _ <- sql"delete from signing_keys where kid <> all(${before.toArray})".update.run.transact(xa)
+      _ <- sql"update signing_keys set active = true where kid = any(${before.toArray})".update.run.transact(xa)
+    } yield {
+      // 求めた方式の鍵で署名する（開ける鍵を作り直した）
+      assertEquals((rs.alg, es.alg, ml.alg), ("RS256", "ES256", "ML-DSA-65"))
+      // 使用中の鍵は方式ごとに 1 つで、どれも今の鍵で開ける
+      assertEquals(live.map(_._2).sorted, List("ES256", "ML-DSA-65", "RS256"))
+      assert(live.forall((kid, _, enc) => box.decrypt(enc, Secrets.signingKey(kid)).isDefined))
+    }
+  }
 }
