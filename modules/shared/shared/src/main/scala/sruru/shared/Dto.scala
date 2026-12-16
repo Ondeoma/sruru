@@ -541,7 +541,8 @@ final case class AppDto(id: UUID,
                         mappings: List[MappingDto] = Nil,
                         oidc: Option[OidcDto] = None,
                         saml: Option[SamlDto] = None,
-                        createdAt: Option[Timestamp] = None) derives ConfiguredCodec
+                        createdAt: Option[Timestamp] = None,
+                        mcpResource: Option[String] = None) derives ConfiguredCodec
 
 final case class AppReq(slug: String,
                         name: String,
@@ -556,7 +557,9 @@ final case class AppReq(slug: String,
                         accessGroups: List[UUID] = Nil,
                         mappings: List[MappingDto] = Nil,
                         oidc: Option[OidcDto] = None,
-                        saml: Option[SamlDto] = None) derives ConfiguredCodec
+                        saml: Option[SamlDto] = None,
+                        /** MCP のリソースの URL（https://…/mcp） */
+                        mcpResource: Option[String] = None) derives ConfiguredCodec
 
 final case class AppCreatedDto(app: AppDto, clientSecret: Option[String] = None) derives ConfiguredCodec
 final case class SecretDto(clientSecret: Option[String]) derives ConfiguredCodec

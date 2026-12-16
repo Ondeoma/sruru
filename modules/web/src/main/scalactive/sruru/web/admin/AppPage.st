@@ -14,7 +14,7 @@ case class Props(id: String)
 
 case class State(app: RV[Option[AppDto]] = RV(None), protocol: RV[String] = RV(""), info: RV[Option[IdpInfoDto]] = RV(None),
                  groups: RV[List[GroupDto]] = RV(Nil),
-                 slug: RV[String] = RV(""), name: RV[String] = RV(""), desc: RV[String] = RV(""), launchUrl: RV[String] = RV(""),
+                 slug: RV[String] = RV(""), name: RV[String] = RV(""), desc: RV[String] = RV(""), launchUrl: RV[String] = RV(""), mcpResource: RV[String] = RV(""),
                  enabled: RV[Boolean] = RV(true), showInPortal: RV[Boolean] = RV(true), requireMfa: RV[Boolean] = RV(false),
                  ipAllow: RV[String] = RV(""), restrict: RV[Boolean] = RV(false), accessGroups: RV[List[String]] = RV(Nil),
                  mappings: RV[List[MappingRow]] = RV(Nil),
@@ -63,7 +63,7 @@ def choose(s: State, p: String): Unit = {
 def fill(s: State, a: AppDto): Unit = {
   pageTitle(a.name)
   s.app := Some(a)
-  s.protocol := a.protocol; s.slug := a.slug; s.name := a.name; s.desc := a.description; s.launchUrl := a.launchUrl.getOrElse("")
+  s.protocol := a.protocol; s.slug := a.slug; s.name := a.name; s.desc := a.description; s.launchUrl := a.launchUrl.getOrElse(""); s.mcpResource := a.mcpResource.getOrElse("")
   s.enabled := a.enabled; s.showInPortal := a.showInPortal; s.requireMfa := a.requireMfa; s.ipAllow := a.ipAllow.mkString("\n")
   s.restrict := a.restrictAccess; s.accessGroups := a.accessGroups.map(_.toString); s.mappings := a.mappings.map(Mappings.row)
   a.oidc.foreach { o =>
@@ -86,7 +86,7 @@ def request(s: State): AppReq = {
   val saml = s.protocol.v == "saml"
   AppReq(
     slug = s.slug.v.trim, name = s.name.v.trim, description = s.desc.v.trim, protocol = s.protocol.v, enabled = s.enabled.v,
-    launchUrl = Fmt.opt(s.launchUrl.v), showInPortal = s.showInPortal.v, requireMfa = s.requireMfa.v, ipAllow = Fmt.lines(s.ipAllow.v),
+    launchUrl = Fmt.opt(s.launchUrl.v), mcpResource = Fmt.opt(s.mcpResource.v), showInPortal = s.showInPortal.v, requireMfa = s.requireMfa.v, ipAllow = Fmt.lines(s.ipAllow.v),
     restrictAccess = s.restrict.v, accessGroups = s.accessGroups.v.map(UUID.fromString),
     mappings = s.mappings.v.map(_.toDto).filter(m => m.name.nonEmpty && m.expression.nonEmpty),
     oidc = Option.when(!saml)(OidcDto(s.clientId.v.trim, s.confidential.v, Fmt.lines(s.redirects.v), Fmt.lines(s.postLogout.v), s.grants.v,
@@ -212,6 +212,7 @@ val nameIdFormats = List(
         </div>
         <label class="field"><span>説明（ポータルに出ます）</span><input type="text" v-model="s.desc"></label>
         <label class="field"><span>開く URL（ポータルのボタンで開く）</span><input type="url" v-model="s.launchUrl" placeholder="https://"></label>
+        <label class="field"><span>MCP のリソースの URL（Claude Code などが OAuth でこのサービスの MCP を使うとき. 例: https://skea.example.com/mcp）</span><input type="url" v-model="s.mcpResource" placeholder="https://…/mcp"></label>
         <div class="grid2">
           <label class="check"><input type="checkbox" v-model="s.enabled"><span>有効</span></label>
           <label class="check"><input type="checkbox" v-model="s.showInPortal"><span>ポータルに出す</span></label>

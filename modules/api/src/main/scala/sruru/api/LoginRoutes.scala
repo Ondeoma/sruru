@@ -265,7 +265,10 @@ final class LoginRoutes(login: LoginService,
                 (c, app) =>
                   val target = Some(("application", ar.appId.toString, app.map(_.slug).getOrElse("")))
                   (if r.approve then
-                     apps.putConsent(u.id, ar.appId, scopes) *> audit.log(
+                     // MCP のリソースのスコープは、ほかのリソースへの同意を消さないように足し合わせる
+                     apps.consent(u.id, ar.appId).flatMap(prev =>
+                       apps.putConsent(u.id, ar.appId, scopes ++ prev.toList.flatten.filter(McpScopes.is))
+                     ) *> audit.log(
                        c,
                        Some(u),
                        "web",

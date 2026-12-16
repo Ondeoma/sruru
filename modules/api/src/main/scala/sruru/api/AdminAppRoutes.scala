@@ -309,7 +309,8 @@ final class AdminAppRoutes(dir: Directory,
           x.sessionTtl
         )
       ),
-      Some(a.createdAt)
+      Some(a.createdAt),
+      a.mcpResource
     )
 
   /** http・https の URL. */
@@ -331,6 +332,9 @@ final class AdminAppRoutes(dir: Directory,
       _ <- Either.cond(Set("oidc", "saml").contains(r.protocol), (), "プロトコルは oidc か saml です")
       _ <- IpRules.parseAll(r.ipAllow)
       _ <- r.launchUrl.filter(_.nonEmpty).traverse_(u => Either.cond(webUrl(u), (), s"起動の URL が不正です: $u"))
+      _ <- r.mcpResource.filter(_.trim.nonEmpty).traverse_(u =>
+        McpResource.normalize(u).toRight(s"MCP のリソースの URL は、クエリの無い https の URL にしてください: $u").void
+      )
       _ <- r.mappings.traverse_(m =>
         Either.cond(m.name.trim.nonEmpty, (), "属性の名前を入力してください") *>
           Expr.validate(m.expression).left.map(e => s"「${m.name}」の式: $e")
@@ -395,7 +399,8 @@ final class AdminAppRoutes(dir: Directory,
       r.ipAllow.map(_.trim).filter(_.nonEmpty),
       r.restrictAccess,
       now,
-      now
+      now,
+      mcpResource = r.mcpResource.flatMap(McpResource.normalize)
     )
 
   private def oidcCfg(id: UUID, o: OidcDto, slug: String, secret: Option[Array[Byte]]): OidcClientConfig =

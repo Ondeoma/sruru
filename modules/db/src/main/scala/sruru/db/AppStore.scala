@@ -25,7 +25,7 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
   private val appCols =
     fr"""a.id, a.slug, coalesce(d.name, a.name), coalesce(d.description, a.description), a.protocol,
     coalesce(d.enabled, a.enabled), a.launch_url, coalesce(d.show_in_portal, a.show_in_portal), a.icon_updated_at,
-    a.require_mfa, a.ip_allow, a.restrict_access, a.created_at, a.updated_at, d.logo"""
+    a.require_mfa, a.ip_allow, a.restrict_access, a.created_at, a.updated_at, d.logo, a.mcp_resource"""
   private def appFrom(dom: Option[UUID]): Fragment =
     fr"from applications a left join application_domain_overrides d on d.app_id = a.id and d.domain_id = $dom"
 
@@ -50,36 +50,49 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
   def bySlug(slug: String): IO[Option[Application]] =
     atSiteTx(selectApp(_, fr"where a.slug = $slug").option)
 
+  /** MCP のリソースの URL（McpResource.normalize した値）のアプリ. */
+  def byMcpResource(resource: String): IO[Option[Application]] =
+    atSiteTx(selectApp(_, fr"where a.mcp_resource = $resource").option)
+
   def create(a: Application,
              oidc: Option[OidcClientConfig],
              saml: Option[SamlConfig]): IO[Either[AppError, Application]] = tx(
-    sql"select exists(select 1 from applications where slug = ${a.slug})".query[Boolean].unique.flatMap {
-      case true => fail(AppError(ErrorCode.AppSlugTaken, s"スラッグ「${a.slug}」は使われています"))
-      case false =>
-        sql"""insert into applications (id, slug, name, description, protocol, enabled, launch_url, show_in_portal, require_mfa, ip_allow, restrict_access)
+    conflict(a).flatMap {
+      case Some(e) => fail(e)
+      case None =>
+        sql"""insert into applications (id, slug, name, description, protocol, enabled, launch_url, show_in_portal, require_mfa, ip_allow, restrict_access, mcp_resource)
               values (${a.id}, ${a.slug}, ${a.name}, ${a.description}, ${a.protocol}, ${a.enabled}, ${a.launchUrl}, ${a.showInPortal},
-                ${a.requireMfa}, ${a.ipAllow.toArray}, ${a.restrictAccess})""".update.run *>
+                ${a.requireMfa}, ${a.ipAllow.toArray}, ${a.restrictAccess}, ${a.mcpResource})""".update.run *>
           oidc.traverse_(insertOidc) *> saml.traverse_(insertSaml) *>
           selectApp(None, fr"where a.id = ${a.id}").unique.map(Right(_))
     }
   )
 
   def save(a: Application): IO[Either[AppError, Application]] = tx(
-    sql"select exists(select 1 from applications where slug = ${a.slug} and id <> ${a.id})".query[
-      Boolean
-    ].unique.flatMap {
-      case true => fail(AppError(ErrorCode.AppSlugTaken, s"スラッグ「${a.slug}」は使われています"))
-      case false =>
+    conflict(a).flatMap {
+      case Some(e) => fail(e)
+      case None =>
         // アクセスの制限を切り替えたら、使った人みんなへ知らせる（使えなくなった・使えるようになった）
         sql"select restrict_access from applications where id = ${a.id}".query[Boolean].option.flatMap(before =>
           UserUpdateStore.enqueueAppUsers(a.id).whenA(before.exists(_ != a.restrictAccess))
         ) *>
           sql"""update applications set slug = ${a.slug}, name = ${a.name}, description = ${a.description}, enabled = ${a.enabled},
                 launch_url = ${a.launchUrl}, show_in_portal = ${a.showInPortal}, require_mfa = ${a.requireMfa}, ip_allow = ${a.ipAllow.toArray},
-                restrict_access = ${a.restrictAccess}, updated_at = now() where id = ${a.id}""".update.run *>
+                restrict_access = ${a.restrictAccess}, mcp_resource = ${a.mcpResource}, updated_at = now() where id = ${a.id}""".update.run *>
           selectApp(None, fr"where a.id = ${a.id}").option.map(_.toRight(AppError(ErrorCode.AppNotFound)))
     }
   )
+
+  /** ほかのアプリと重なってはいけない値（スラッグ・MCP のリソースの URL）が重なっていれば、そのエラー. */
+  private def conflict(a: Application): ConnectionIO[Option[AppError]] =
+    sql"select exists(select 1 from applications where slug = ${a.slug} and id <> ${a.id})".query[Boolean].unique
+      .flatMap {
+        case true => Option(AppError(ErrorCode.AppSlugTaken, s"スラッグ「${a.slug}」は使われています")).pure[ConnectionIO]
+        case false => a.mcpResource.flatTraverse(r =>
+            sql"select exists(select 1 from applications where mcp_resource = $r and id <> ${a.id})".query[Boolean]
+              .unique.map(Option.when(_)(AppError(ErrorCode.AppMcpResourceTaken)))
+          )
+      }
 
   def delete(id: UUID): IO[Boolean] = tx(sql"delete from applications where id = $id".update.run.map(_ > 0))
 

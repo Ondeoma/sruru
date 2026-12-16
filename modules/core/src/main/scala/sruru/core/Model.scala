@@ -130,7 +130,9 @@ final case class Application(id: UUID,
                              createdAt: Instant,
                              updatedAt: Instant,
                              /** ドメインの上書きのロゴ（brand_logos の ID. AppStore.atSite で読んだときだけ） */
-                             logo: Option[String] = None)
+                             logo: Option[String] = None,
+                             /** MCP のリソースの URL（resource で指定され、アクセストークンの aud になる）. 無ければ MCP 用のトークンは出さない */
+                             mcpResource: Option[String] = None)
 
 /** ドメインごとのアプリケーションの上書き（None の項目はアプリケーションの値のまま）. */
 final case class AppDomainOverride(domainId: UUID,

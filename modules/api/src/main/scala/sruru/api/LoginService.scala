@@ -45,6 +45,13 @@ final class LoginService(dir: Directory,
     "offline_access" -> "ログアウト後も使い続ける（リフレッシュトークン）"
   )
 
+  /** 同意の画面に出すスコープの文言. MCP のスコープは、どのサービスを読む・書くのかを出す. */
+  private def scopeLabel(s: String, target: Option[Application]): String =
+    target.filter(t => McpScopes.of(t.slug).contains(s)).fold(scopeLabels.getOrElse(s, s))(t =>
+      if s.endsWith(":write") then s"「${t.name}」のデータを、あなたとして読み書きする（MCP）"
+      else s"「${t.name}」のデータを、あなたとして読む（MCP）"
+    )
+
   /** アプリケーションの概要を作る関数（アイコン・起動の URL は、この要求のホスト名のもの）. */
   def appBrief: IO[Application => AppBriefDto] = cfg.url.map(base => appBrief(_, base))
 
@@ -65,18 +72,21 @@ final class LoginService(dir: Directory,
   def requestDto(id: UUID): IO[Option[AuthRequestDto]] =
     (Time.now.flatMap(now => tokens.request(id, now)), appBrief).flatMapN((req, appBrief) =>
       req.flatTraverse { r =>
-        apps.find(r.appId).map(_.map { a =>
-          val c = r.params.hcursor
-          val scopes = c.get[String]("scope").toOption.toList.flatMap(_.split(' ').filter(_.nonEmpty))
-          AuthRequestDto(
-            r.id,
-            appBrief(a),
-            scopes.map(s => ScopeDto(s, scopeLabels.getOrElse(s, s))),
-            c.get[String]("prompt").toOption.toList.flatMap(_.split(' ').toList),
-            c.get[String]("login_hint").toOption,
-            c.get[String]("user_code").toOption
-          )
-        })
+        val c = r.params.hcursor
+        val resource = c.get[String]("resource").toOption.flatMap(s => scala.util.Try(UUID.fromString(s)).toOption)
+        (apps.find(r.appId), resource.flatTraverse(apps.find)).mapN((found, target) =>
+          found.map { a =>
+            val scopes = c.get[String]("scope").toOption.toList.flatMap(_.split(' ').filter(_.nonEmpty))
+            AuthRequestDto(
+              r.id,
+              appBrief(a),
+              scopes.map(s => ScopeDto(s, scopeLabel(s, target))),
+              c.get[String]("prompt").toOption.toList.flatMap(_.split(' ').toList),
+              c.get[String]("login_hint").toOption,
+              c.get[String]("user_code").toOption
+            )
+          }
+        )
       }
     )
 

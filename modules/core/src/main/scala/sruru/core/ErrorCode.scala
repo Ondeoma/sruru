@@ -139,6 +139,7 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case AppSlugTaken extends ErrorCode("SRURU-5001", 409, "このスラッグは使われています")
   case AppDisplayNameTooLong extends ErrorCode("SRURU-5007", 400, "表示名は 100 文字までにしてください")
   case AppNotFound extends ErrorCode("SRURU-5002", 404, "アプリケーションが見つかりません")
+  case AppMcpResourceTaken extends ErrorCode("SRURU-5010", 409, "この MCP のリソースの URL は、ほかのアプリケーションで使われています")
   case ClientIdTaken extends ErrorCode("SRURU-5003", 409, "このクライアント ID は使われています")
   case EntityIdTaken extends ErrorCode("SRURU-5004", 409, "このエンティティ ID は使われています")
   case OidcAppNotFound extends ErrorCode("SRURU-5005", 404, "OIDC のアプリケーションが見つかりません")

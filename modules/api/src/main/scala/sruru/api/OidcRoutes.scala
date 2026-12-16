@@ -199,47 +199,112 @@ final class OidcRoutes(protected val apps: AppStore,
                 def back(e: String, d: String) =
                   toClient(ru, mode, List("error" -> e, "error_description" -> d, "iss" -> iss) ++ state)
                 val requested = scopeList(p.getOrElse("scope", ""))
-                val scopes = requested.filter(c.scopes.contains)
-                if !app.enabled then back("access_denied", "このアプリケーションは無効です")
-                else if !p.get("response_type").contains("code") then
-                  back("unsupported_response_type", "response_type は code だけです")
-                else if !c.grantTypes.contains("authorization_code") then back("unauthorized_client", "認可コードは使えません")
-                else if p.contains("request") || p.contains("request_uri") then
-                  back("request_not_supported", "request は使えません")
-                else if c.isPublic && !p.contains("code_challenge") then
-                  back("invalid_request", "公開クライアントには PKCE（code_challenge）が必要です")
-                else if p.get("code_challenge_method").exists(_ != "S256") then
-                  back("invalid_request", "code_challenge_method は S256 だけです")
-                else if requested.nonEmpty && scopes.isEmpty then back("invalid_scope", "使えるスコープがありません")
-                else {
-                  val stored = Json.fromFields(p.view.filterKeys(Set(
-                    "client_id",
-                    "state",
-                    "nonce",
-                    "code_challenge",
-                    "prompt",
-                    "max_age",
-                    "login_hint",
-                    "acr_values",
-                    "ui_locales"
-                  ).contains).toList.map((k, v) => k -> v.asJson) ++
-                    List(
-                      "redirect_uri" -> ru.asJson,
-                      "response_mode" -> mode.asJson,
-                      "scope" -> scopes.mkString(" ").asJson
-                    ))
-                  // login_hint がこのブラウザでログインしているアカウント（そのクライアントの sub）なら、それを使用中にする
-                  // （サービスの画面でのアカウントの切り替え・sruru の使用中のアカウントに合わせた入り直し）
-                  val switch = p.get("login_hint").filter(_.nonEmpty).traverse_(hint =>
-                    auth.browser(req).flatMap(_.traverse_(bs => sso.switchByHint(bs, c, hint)))
-                  )
-                  switch *> Time.now.flatMap(now =>
-                    tokens.createRequest(app.id, "oidc", stored, AuthRequests.expires(now), h.domain)
-                  ).flatMap(r => resumeHere(req, r))
+                mcpTarget(c, p.get("resource")).flatMap {
+                  case Left(e) => back(e.error, e.description)
+                  case Right(target) =>
+                    val scopes = grantable(c, target, requested)
+                    authorizeChecked(req, p, app, c, ru, mode, state, requested, scopes, target, back)
                 }
             }
         }
       )
+    }
+
+  /**
+   * resource（RFC 8707）で指定された MCP のリソースのアプリ. 指定が無ければ None.
+   * MCP のスコープ（McpScopes.Marker）を許したクライアントで、登録されたリソースのときだけ通す.
+   */
+  private def mcpTarget(c: OidcClientConfig, resource: Option[String]): IO[Either[OAuthError, Option[Application]]] =
+    resource.filter(_.nonEmpty) match {
+      case None => IO.pure(Right(None))
+      case Some(_) if !c.scopes.contains(McpScopes.Marker) =>
+        IO.pure(Left(OAuthError("invalid_target", "このクライアントには resource を指定できません")))
+      case Some(r) => McpResource.normalize(r).flatTraverse(apps.byMcpResource).map {
+          case Some(a) if a.enabled => Right(Some(a))
+          case _ => Left(OAuthError("invalid_target", s"resource が登録されたものではありません: $r"))
+        }
+    }
+
+  /**
+   * 許せるスコープ. クライアントの設定にあるもの（Marker の mcp は除く）と、リソースがあればそのリソースのスコープ.
+   * リソースを指定してそのスコープを求めていなければ、そのリソースのスコープをすべて求めたものとする.
+   */
+  private def grantable(c: OidcClientConfig, target: Option[Application], requested: List[String]): List[String] = {
+    val plain = requested.filter(s => c.scopes.contains(s) && s != McpScopes.Marker && !McpScopes.is(s))
+    target.fold(plain) { t =>
+      val own = McpScopes.of(t.slug)
+      val asked = requested.filter(own.contains)
+      plain ++ (if asked.isEmpty then own else asked)
+    }
+  }
+
+  private def authorizeChecked(req: Request[IO],
+                               p: Map[String, String],
+                               app: Application,
+                               c: OidcClientConfig,
+                               ru: String,
+                               mode: String,
+                               state: List[(String, String)],
+                               requested: List[String],
+                               scopes: List[String],
+                               target: Option[Application],
+                               back: (String, String) => IO[Response[IO]])(using h: Here): IO[Response[IO]] =
+    if !app.enabled then back("access_denied", "このアプリケーションは無効です")
+    else if !p.get("response_type").contains("code") then
+      back("unsupported_response_type", "response_type は code だけです")
+    else if !c.grantTypes.contains("authorization_code") then back("unauthorized_client", "認可コードは使えません")
+    else if p.contains("request") || p.contains("request_uri") then
+      back("request_not_supported", "request は使えません")
+    else if c.isPublic && !p.contains("code_challenge") then
+      back("invalid_request", "公開クライアントには PKCE（code_challenge）が必要です")
+    else if p.get("code_challenge_method").exists(_ != "S256") then
+      back("invalid_request", "code_challenge_method は S256 だけです")
+    else if requested.nonEmpty && scopes.isEmpty then back("invalid_scope", "使えるスコープがありません")
+    else {
+      val stored = Json.fromFields(p.view.filterKeys(Set(
+        "client_id",
+        "state",
+        "nonce",
+        "code_challenge",
+        "prompt",
+        "max_age",
+        "login_hint",
+        "acr_values",
+        "ui_locales"
+      ).contains).toList.map((k, v) => k -> v.asJson) ++
+        List(
+          "redirect_uri" -> ru.asJson,
+          "response_mode" -> mode.asJson,
+          "scope" -> scopes.mkString(" ").asJson
+        ) ++ target.map(t => "resource" -> t.id.toString.asJson).toList)
+      // login_hint がこのブラウザでログインしているアカウント（そのクライアントの sub）なら、それを使用中にする
+      // （サービスの画面でのアカウントの切り替え・sruru の使用中のアカウントに合わせた入り直し）
+      val switch = p.get("login_hint").filter(_.nonEmpty).traverse_(hint =>
+        auth.browser(req).flatMap(_.traverse_(bs => sso.switchByHint(bs, c, hint)))
+      )
+      switch *> Time.now.flatMap(now =>
+        tokens.createRequest(app.id, "oidc", stored, AuthRequests.expires(now), h.domain)
+      ).flatMap(r => resumeHere(req, r))
+    }
+
+  /**
+   * ログインの関門. MCP のリソースを指定した要求は、クライアントのアプリに加えて、リソースのアプリの決まり
+   * （有効・IP の制限・グループの制限・2 段階認証の必須）も満たすこと（そのサービスに入るのと同じ決まりにする）.
+   */
+  private def gateWithResource(req: Request[IO],
+                               r: AuthRequest,
+                               app: Application,
+                               opts: GateOpts,
+                               resource: Option[String]): IO[Gate] =
+    gate.check(req, r, app, opts).flatMap {
+      case p: Gate.Proceed =>
+        resource.flatMap(s => scala.util.Try(UUID.fromString(s)).toOption).fold(IO.pure[Gate](p))(rid =>
+          apps.find(rid).flatMap {
+            case Some(ra) => gate.check(req, r, ra, opts)
+            case None => IO.pure(Gate.Deny("access_denied", ErrorCode.AppUnavailable, ErrorCode.AppUnavailable.message))
+          }
+        )
+      case other => IO.pure(other)
     }
 
   /** ログイン・同意の後に、認可コードを発行してクライアントへ戻す. */
@@ -260,7 +325,7 @@ final class OidcRoutes(protected val apps: AppStore,
         // prompt=login は、要求を受けた後にログインしていれば満たす（AuthGate が認証の時刻で判定する）
         val opts =
           GateOpts(prompt("login"), prompt("none"), str("max_age").flatMap(_.toLongOption), prompt("select_account"))
-        gate.check(req, r, app, opts).flatMap {
+        gateWithResource(req, r, app, opts, str("resource")).flatMap {
           case Gate.Interact(_, e) if prompt("none") => back(e, "画面での操作が必要です")
           case Gate.Interact(path, _) => gate.redirect(path)
           case d: Gate.Deny =>
@@ -323,7 +388,8 @@ final class OidcRoutes(protected val apps: AppStore,
                           userId: Option[UUID],
                           loginId: Option[UUID],
                           scopes: List[String],
-                          now: Instant)(using h: Here): IO[(String, Int)] = {
+                          now: Instant,
+                          aud: Option[String] = None)(using h: Here): IO[(String, Int)] = {
     val jti = UUID.randomUUID()
     val exp = now.plusSeconds(c.accessTokenTtl.toLong)
     keys.active(c.signingAlg).flatMap { k =>
@@ -332,7 +398,7 @@ final class OidcRoutes(protected val apps: AppStore,
         Json.obj(
           "iss" -> iss.asJson,
           "sub" -> sub.asJson,
-          "aud" -> c.clientId.asJson,
+          "aud" -> aud.getOrElse(c.clientId).asJson,
           "client_id" -> c.clientId.asJson,
           "scope" -> scopes.mkString(" ").asJson,
           "iat" -> now.getEpochSecond.asJson,
@@ -370,11 +436,55 @@ final class OidcRoutes(protected val apps: AppStore,
                     amr: List[String],
                     nonce: Option[String],
                     family: Option[UUID],
-                    now: Instant)(using h: Here): IO[Json] =
+                    now: Instant,
+                    resource: Option[String] = None)(using h: Here): IO[Either[OAuthError, Json]] =
+    mcpBinding(scopes, u, resource).flatMap(_.traverse { mcp =>
+      issueBound(grant, app, c, u, loginId, scopes, authTime, amr, nonce, family, now, mcp)
+    })
+
+  /**
+   * MCP のスコープを含むトークンの結び付け先（aud にするリソースの URL と、そのリソースのアプリの決まりで作った sub）.
+   * 1 つのトークンは 1 つのリソースだけ. リソースのアプリが無効になった・その利用者が使えなくなったときは出さない.
+   * トークンの入口で resource が来たら、結び付けたものと同じであること.
+   */
+  private def mcpBinding(scopes: List[String],
+                         u: User,
+                         resource: Option[String]): IO[Either[OAuthError, Option[(String, String)]]] =
+    if !scopes.exists(McpScopes.is) then
+      IO.pure(Either.cond(resource.forall(_.isEmpty), None, OAuthError("invalid_target", "resource を指定できません")))
+    else
+      McpScopes.slugOf(scopes).flatTraverse(apps.bySlug).flatMap {
+        case Some(ra) if ra.mcpResource.isDefined =>
+          val aud = ra.mcpResource.get
+          if resource.filter(_.nonEmpty).exists(r => !McpResource.normalize(r).contains(aud)) then
+            IO.pure(Left(OAuthError("invalid_target", "resource が許可したものと違います")))
+          else
+            stillAllowed(ra, u).flatMap {
+              case false => IO.pure(Left(OAuthError("invalid_grant", s"「${ra.name}」は使えなくなりました")))
+              case true => apps.oidc(ra.id).map(rc =>
+                  Right(Some(aud -> rc.fold(u.id.toString)(claims.sub(u, _))))
+                )
+            }
+        case _ => IO.pure(Left(OAuthError("invalid_target", "MCP のリソースが見つかりません")))
+      }
+
+  private def issueBound(grant: String,
+                         app: Application,
+                         c: OidcClientConfig,
+                         u: User,
+                         loginId: Option[UUID],
+                         scopes: List[String],
+                         authTime: Instant,
+                         amr: List[String],
+                         nonce: Option[String],
+                         family: Option[UUID],
+                         now: Instant,
+                         mcp: Option[(String, String)])(using h: Here): IO[Json] =
     for {
       m <- dir.membership(u)
       sub = claims.sub(u, c)
-      att <- accessToken(Some(app), c, sub, Some(u.id), loginId, scopes, now)
+      // MCP のリソース向けは、aud をリソースの URL に、sub をそのリソースのアプリの決まりで作ったものにする
+      att <- accessToken(Some(app), c, mcp.fold(sub)(_._2), Some(u.id), loginId, scopes, now, mcp.map(_._1))
       (at, ttl) = att
       idToken <- if !scopes.contains("openid") then IO.pure(None)
       else
@@ -493,8 +603,9 @@ final class OidcRoutes(protected val apps: AppStore,
                               ac.amr,
                               ac.nonce,
                               Some(codeFamily(code)),
-                              now
-                            ).flatMap(json)
+                              now,
+                              f.get("resource")
+                            ).flatMap(_.fold(oauthErr, json))
                           case _ => oauthErr(OAuthError("invalid_grant", "ユーザーが無効です"))
                         }
                   }
@@ -534,8 +645,9 @@ final class OidcRoutes(protected val apps: AppStore,
                                       t.amr,
                                       None,
                                       Some(t.family),
-                                      now
-                                    ).flatMap(json)
+                                      now,
+                                      f.get("resource")
+                                    ).flatMap(_.fold(oauthErr, json))
                                 }
                             }
                           case None => oauthErr(OAuthError("invalid_grant", "ユーザーが見つかりません"))
@@ -602,7 +714,7 @@ final class OidcRoutes(protected val apps: AppStore,
                   None,
                   Some(codeFamily(deviceCode)),
                   now
-                ).flatMap(json)
+                ).flatMap(_.fold(oauthErr, json))
               case _ => oauthErr(OAuthError("access_denied", "このアプリケーションは使えなくなりました"))
             }
           case None => oauthErr(OAuthError("access_denied", "ユーザーが無効です"))
