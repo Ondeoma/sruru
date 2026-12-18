@@ -53,21 +53,7 @@ final class LoginService(dir: Directory,
     )
 
   /** アプリケーションの概要を作る関数（アイコン・起動の URL は、この要求のホスト名のもの）. */
-  def appBrief: IO[Application => AppBriefDto] = cfg.url.map(base => appBrief(_, base))
-
-  private def appBrief(a: Application, base: String): AppBriefDto =
-    AppBriefDto(
-      a.id,
-      a.slug,
-      a.name,
-      // ドメインの上書きのロゴ、なければアプリケーションのアイコン
-      a.logo.map(l => s"$base/brand-logos/$l").orElse(a.iconUpdatedAt.map(t =>
-        s"$base/app-icons/${a.id}?v=${t.getEpochSecond}"
-      )),
-      a.launchUrl.orElse(Option.when(a.protocol == "saml")(s"$base/saml/idp/${a.slug}")),
-      a.description,
-      a.protocol
-    )
+  def appBrief: IO[Application => AppBriefDto] = cfg.url.map(base => LoginService.appBrief(_, base))
 
   def requestDto(id: UUID): IO[Option[AuthRequestDto]] =
     (Time.now.flatMap(now => tokens.request(id, now)), appBrief).flatMapN((req, appBrief) =>
@@ -1065,4 +1051,22 @@ final class LoginService(dir: Directory,
             }
         }
     }
+}
+
+object LoginService {
+
+  /** アプリケーションの概要（アイコン・起動の URL は base のホスト名のもの）. ポータル・同意の画面・サービスのヘッダーのアプリの一覧で使う. */
+  def appBrief(a: Application, base: String): AppBriefDto =
+    AppBriefDto(
+      a.id,
+      a.slug,
+      a.name,
+      // ドメインの上書きのロゴ、なければアプリケーションのアイコン
+      a.logo.map(l => s"$base/brand-logos/$l").orElse(a.iconUpdatedAt.map(t =>
+        s"$base/app-icons/${a.id}?v=${t.getEpochSecond}"
+      )),
+      a.launchUrl.orElse(Option.when(a.protocol == "saml")(s"$base/saml/idp/${a.slug}")),
+      a.description,
+      a.protocol
+    )
 }

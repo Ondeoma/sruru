@@ -708,6 +708,41 @@ class DeviceSpec extends DbSuite {
     }
   }
 
+  withEnv("ヘッダーのアプリの切り替え: 登録したオリジンにだけ、使用中のアカウントがポータルで使えるアプリを返す") { env =>
+    given String = Primary
+    def appsOf(app: HttpApp[IO], c: OidcClientConfig, ck: RequestCookie, origin: String) =
+      app.run(
+        Request[IO](Method.GET, Uri.unsafeFromString("/api/sso/apps").withQueryParam("client_id", c.clientId))
+          .putHeaders("Host" -> Primary, "Origin" -> origin, Cookie(ck))
+      ).flatMap(r => r.as[Json].attempt.map(j => r -> j.getOrElse(Json.Null)))
+    for {
+      sv <- env.services
+      (_, app) = sv
+      cl <- env.client(List("authorization_code"), redirectUris = List("https://svc.example.test/auth/callback"))
+      (a, c) = cl
+      // ポータルに出すアプリ（起動の URL あり）と、出さないアプリ
+      _ <- env.apps.save(a.copy(launchUrl = Some("https://svc.example.test/"), showInPortal = true))
+      hidden <- env.client(List("authorization_code"), redirectUris = List("https://hidden.example.test/cb"))
+      u1 <- env.user()
+      (_, ck) = u1
+      ok <- appsOf(app, c, ck, "https://svc.example.test")
+      ng <- appsOf(app, c, ck, "https://evil.example.test")
+      none <- appsOf(app, c, RequestCookie(cfg.cookieName, "x"), "https://svc.example.test")
+      _ <- env.apps.delete(a.id) *> env.apps.delete(hidden._1.id)
+    } yield {
+      assertEquals(ok._1.status, Status.Ok)
+      assertEquals(
+        ok._1.headers.get(org.typelevel.ci.CIString("Access-Control-Allow-Origin")).map(_.head.value),
+        Some("https://svc.example.test")
+      )
+      val list = ok._2.as[List[AppBriefDto]].toOption.get
+      assertEquals(list.find(_.slug == a.slug).flatMap(_.launchUrl), Some("https://svc.example.test/"))
+      assert(!list.exists(_.slug == hidden._1.slug), "ポータルに出さないアプリは返さない")
+      assertEquals(ng._1.status, Status.Forbidden)
+      assertEquals(none._2.as[List[AppBriefDto]].toOption, Some(Nil))
+    }
+  }
+
   withEnv("アカウントの確認: 利用を制限したアプリでは、使えないアカウントを allowed = false にし、使用中としても返さない") { env =>
     given String = Primary
     for {

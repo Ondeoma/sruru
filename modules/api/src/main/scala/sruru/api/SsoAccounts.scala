@@ -23,6 +23,16 @@ final class SsoAccounts(apps: AppStore, sessions: SessionStore, dir: Directory) 
       )
     }
 
+  private val portalApps = new PortalApps(apps, dir)
+
+  /** 使用中のアカウントがポータルで使えるアプリ（サービスのヘッダーのアプリの切り替え. 使用中のアカウントが無ければ空）. */
+  def apps(bs: BrowserSession): IO[List[AppBriefDto]] =
+    logged(bs).flatMap(us =>
+      us.find(u => bs.activeUser.contains(u.id)).fold(IO.pure(List.empty[AppBriefDto]))(u =>
+        dir.membership(u).flatMap(m => portalApps.of(u, m, absolute = true))
+      )
+    )
+
   /** アカウントの一覧（使用中のものと、そのアプリを使えるか）. */
   def list(bs: BrowserSession, app: Application, c: OidcClientConfig, p: PoliciesDto): IO[SsoAccountsDto] =
     (logged(bs), apps.accessGroups(app.id)).flatMapN { (us, groups) =>

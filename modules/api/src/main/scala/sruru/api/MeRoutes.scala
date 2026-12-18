@@ -557,29 +557,10 @@ final class MeRoutes(dir: Directory,
       canDeleteSelf = SelfDeletion.denial(u, dir.isAdmin(u, m), p.branding).isEmpty
     )
 
-  /** ポータルに出すアプリ（使えるものだけ）. 本人が並べ替えた順. 並べ替えた後に増えたアプリは後ろに名前の順. */
-  def portal(u: User, m: Membership): IO[List[AppBriefDto]] =
-    (
-      apps.all,
-      apps.allAccessGroups,
-      apps.appOrder(u.id),
-      apps.displayNames(m.ids),
-      apps.displayLogos(m.ids),
-      login.appBrief
-    ).mapN {
-      (as, access, order, names, logos, appBrief) =>
-        val pos = order.zipWithIndex.toMap
-        as.filter(a =>
-          a.enabled && a.showInPortal && (!a.restrictAccess || access.getOrElse(a.id, Nil).exists(m.ids.contains))
-        )
-          // グループごとの表示名の上書き
-          .map { a =>
-            // グループごとの表示名・ロゴの上書き
-            val b = appBrief(a.copy(name = names.getOrElse(a.id, a.name)))
-            logos.get(a.id).fold(b)(l => b.copy(iconUrl = Some(s"/brand-logos/$l")))
-          }.filter(_.launchUrl.isDefined)
-          .zipWithIndex.sortBy((a, i) => (pos.getOrElse(a.id, Int.MaxValue), i)).map(_._1)
-    }
+  private val portalApps = new PortalApps(apps, dir)
+
+  /** ポータルに出すアプリ（PortalApps）. */
+  def portal(u: User, m: Membership): IO[List[AppBriefDto]] = portalApps.of(u, m)
 
   private def updateMe(p: Principal, r: MeUpdateReq, c: ReqCtx): Res[MeDto] =
     for {
