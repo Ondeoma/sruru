@@ -132,7 +132,7 @@ def groupOpts(s: State) = s.groups.mapC(gs => GroupTree.flatten(gs).map((g, _) =
         <label v-if='s.pwMode.v != "none" && !s.isService.v' class="check"><input type="checkbox" v-model="s.mustChange"><span>次のログインで変更させる</span></label>
         <InviteFields v-if="canInvite(s)" :invite="s.invite" :domain="s.domain" />
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <div class="actions"><button type="button" @click="s.creating := false">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">作る</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.creating := false">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">作る</button></div>
       </form>
     </Modal>
 

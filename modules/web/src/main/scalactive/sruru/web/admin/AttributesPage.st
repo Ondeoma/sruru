@@ -76,7 +76,7 @@ def isNew(s: State) = s.editing.mapC(_.contains(true))
         <label class="check"><input type="checkbox" v-model="s.userEditable"><span>本人が個人設定で変更できる</span></label>
         <label class="check"><input type="checkbox" v-model="s.required"><span>必須</span></label>
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <div class="actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.editing := None">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
       </form>
     </Modal>
   </section>

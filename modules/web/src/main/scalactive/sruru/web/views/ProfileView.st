@@ -92,8 +92,10 @@ val zones = List("Asia/Tokyo", "UTC", "Asia/Seoul", "Asia/Shanghai", "Asia/Singa
           <h3>そのほかの情報</h3>
           <AttrFields :fields="editable(s).v" />
         </template>
-        <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <button type="submit" class="primary" :disabled="s.busy">保存</button>
+        <div class="savebar">
+          <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
+          <button type="submit" class="primary" :disabled="s.busy">保存</button>
+        </div>
       </form>
 
       <section v-if='readonlyAttrs(s).v.nonEmpty && shown("adminAttributes").v' class="panel">

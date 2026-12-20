@@ -63,8 +63,18 @@ html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg); color: var(--fg);
   font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
-  font-size: 15px; line-height: 1.5; -webkit-text-size-adjust: 100%;
+  font-size: 15px; line-height: 1.6; -webkit-text-size-adjust: 100%;
+  /* 和文の組み方: 字間を少し空け、文節で折り返し（対応するブラウザだけ）、行頭の約物を避ける. 長い英数字は欄からはみ出さないように折る */
+  letter-spacing: .02em; word-break: auto-phrase; line-break: strict; overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
 }
+/* 見出し: 約物を詰め（palt）、行の長さをそろえる */
+h1, h2, h3, h4 { font-feature-settings: "palt"; letter-spacing: .03em; line-height: 1.35; text-wrap-style: balance; }
+/* 長い文章は文節で折らず、行の右を詰める. 最後の行が 1 文字だけになるのを避ける */
+p, pre, textarea { word-break: normal; }
+p, li, td, .hint, .small { text-wrap-style: pretty; }
+/* コード・入力欄は字間を空けない（桁や位置をそろえるため） */
+code, pre, .mono, .codebox, input, select, textarea, .otp { letter-spacing: 0; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 h1 { font-size: 1.45rem; margin: .2rem 0 1rem; }
@@ -208,8 +218,12 @@ table.list tr.clickable:hover td { background: var(--hover); }
 header a.logo { flex: none; text-decoration: none; }
 
 @media (max-width: 720px) {
-  body { font-size: 14px; }
+  body { font-size: 14.5px; }
   .page { padding: .8rem .8rem 4rem; }
+  h1 { font-size: 1.3rem; }
+  /* 16px 未満の入力欄は、iPhone で触れたときに画面が拡大されるので、16px にする */
+  input, select, textarea { font-size: 16px; }
+  .otp { font-size: 1.4rem !important; }
   .hide-sp { display: none !important; }
   .modal { padding: 1rem; }
   .modal-bg { padding: 2vh .5rem .5rem; }
@@ -254,7 +268,9 @@ header .menu a:hover { background: var(--hover); text-decoration: none; }
 .rows .map-row { grid-template-columns: 1fr 2fr 1fr auto auto; }
 @media (max-width: 860px) {
   .admin { grid-template-columns: 1fr; gap: .8rem; }
-  .admin .side-nav { flex-direction: row; overflow-x: auto; position: static; scrollbar-width: none; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+  .admin .side-nav { flex-direction: row; overflow-x: auto; position: static; scrollbar-width: none; border-bottom: 1px solid var(--line); padding-bottom: .3rem;
+    /* 収まらないときは右端をぼかし、横にずらせることを示す */
+    padding-right: 2rem; mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent); }
   .rows .rule-row, .rows .map-row { grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; padding: .5rem; }
 }
 a.stat { color: var(--fg); }
@@ -265,4 +281,30 @@ a.stat:hover { text-decoration: none; border-color: var(--accent); }
 .right-cell, table.list td.right-cell { text-align: right; }
 .left { text-align: left; }
 .msg { white-space: pre-wrap; }
-.savebar { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: .7rem 0; display: flex; gap: 1rem; align-items: center; justify-content: flex-end; }
+/* 保存の帯: 長いフォームでも、スクロールせずに保存できるよう画面の下に浮かべる.
+   左に、未保存の印（SaveBar が入力でフォームに dirty を付ける）か、⌘S・Ctrl+S の案内を出す */
+.savebar { position: sticky; bottom: .75rem; z-index: 30; display: flex; gap: .8rem; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  margin: 1rem 0 1.2rem; padding: .6rem .7rem .6rem 1rem; border: 1px solid var(--line); border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 90%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, .16); }
+.savebar::before { content: "Ctrl+S でも保存できます"; margin-right: auto; font-size: .8rem; color: var(--muted); }
+:root[data-mac] .savebar::before { content: "⌘S でも保存できます"; }
+form.dirty .savebar { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+:root form.dirty .savebar::before { content: "● 未保存の変更があります"; color: var(--warn); font-weight: 600; }
+.savebar > .error { margin: 0; }
+.savebar button.primary { min-width: 6.5rem; }
+/* 枠（.panel）の中の帯は、枠の左右に合わせる */
+.panel > .savebar { margin: 1rem -.4rem -.3rem; }
+@media (max-width: 720px) {
+  .savebar { bottom: .5rem; }
+  /* スマホにはキーボードの案内は要らない（未保存の印だけ出す） */
+  .savebar::before, :root[data-mac] .savebar::before { content: ""; }
+  :root form.dirty .savebar::before { content: "● 未保存"; }
+  .savebar button.primary { flex: 1; }
+}
+/* 保存の帯がある画面では、お知らせを帯の上に出す（保存のボタンを隠さない） */
+body:has(.savebar) .toasts { bottom: 5rem; }
+/* ダイアログの保存・閉じるのボタン列: 中身が長くても、ダイアログの下に貼りつける */
+.modal .save-actions { position: sticky; bottom: 0; z-index: 5; margin: 1rem -1.4rem -1.2rem; padding: .8rem 1.4rem;
+  background: var(--surface); border-top: 1px solid var(--line); border-radius: 0 0 14px 14px; }
+@media (max-width: 720px) { .modal .save-actions { margin: 1rem -1rem -1rem; padding: .7rem 1rem; } }

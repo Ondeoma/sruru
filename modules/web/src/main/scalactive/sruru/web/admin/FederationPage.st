@@ -217,7 +217,7 @@ def canSync(s: State) = s.kind.mapC(k => k == "google" || k == "entra")
           </template>
         </template>
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <div class="actions"><button type="button" @click="s.editing := None">閉じる</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.editing := None">閉じる</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
       </form>
     </Modal>
   </section>

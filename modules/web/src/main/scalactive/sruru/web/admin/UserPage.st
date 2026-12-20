@@ -210,8 +210,10 @@ def isMe(props: Props): Boolean = Store.myId.exists(_.toString == props.id)
         </div>
         <p v-if="dynamicGroups(s).mapC(_.nonEmpty)" class="small muted">条件・同期で入っているグループ:
           <span v-for="g in dynamicGroups(s)" class="badge">{{ g.name }}</span></p>
-        <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <button type="submit" class="primary" :disabled="s.busy">保存</button>
+        <div class="savebar">
+          <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
+          <button type="submit" class="primary" :disabled="s.busy">保存</button>
+        </div>
       </form>
 
       <section class="panel">

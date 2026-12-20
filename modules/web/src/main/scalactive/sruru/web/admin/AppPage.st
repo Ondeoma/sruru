@@ -307,8 +307,10 @@ val nameIdFormats = List(
         </template>
       </section>
 
-      <p v-if="s.error.v.nonEmpty" class="error">{{ s.error }}</p>
-      <div class="row save"><button type="submit" class="primary" :disabled="s.busy">{{ if (isNew(props)) "追加する" else "保存" }}</button></div>
+      <div class="savebar">
+        <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
+        <button type="submit" class="primary" :disabled="s.busy">{{ if (isNew(props)) "追加する" else "保存" }}</button>
+      </div>
     </form>
 
     <template v-for="a in appList(s)"><AppDomainOverrides :appId="a.id.toString" /><AppGroupNames :appId="a.id.toString" /></template>
@@ -344,6 +346,5 @@ val nameIdFormats = List(
 .group-list { max-height: 260px; margin-bottom: .8rem; }
 .meta { border: 1px dashed var(--line); border-radius: 8px; padding: .7rem; margin-bottom: .8rem; }
 .pick-user { max-width: 360px; margin-bottom: .6rem; }
-.save { margin-bottom: 1.5rem; }
 @media (max-width: 720px) { .choose { grid-template-columns: 1fr; } }
 </style>

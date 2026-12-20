@@ -106,7 +106,7 @@ def forms(s: State) = s.form.mapC(_.toList)
         </template>
         <DomainPolicyFields :e="e" :providers="s.providers" :attrs="s.attrs" />
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <div class="actions"><button type="button" @click="close(s)">閉じる</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
+        <div class="actions save-actions"><button type="button" @click="close(s)">閉じる</button><button type="submit" class="primary" :disabled="s.busy">保存</button></div>
       </form>
     </Modal>
   </section>

@@ -26,7 +26,19 @@ val routes: PathPatternRoutes = List(
 /** /admin だけのときは概要を出す. */
 def isTop = Router.href.mapC { h => val p = new dom.URL(h).pathname; p == "/admin" || p == "/admin/" }
 
-def mounted(): Unit = pageTitle("管理")
+/** 狭い画面（メニューが横に並ぶ）では、今の画面のメニューが見えるように横にずらす. */
+def showActive(): Unit = dom.window.setTimeout(() =>
+  Option(dom.document.querySelector(".admin .side-nav .router-link-active")).foreach { a =>
+    val el = a.asInstanceOf[dom.html.Element]
+    val nav = el.parentElement
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = el.offsetLeft - nav.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2
+  }, 0)
+
+def mounted(): Unit = {
+  pageTitle("管理")
+  showActive()
+  watch(Router.href, false)((_, _) => showActive())
+}
 </script>
 
 <template>

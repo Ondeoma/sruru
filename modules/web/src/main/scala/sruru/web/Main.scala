@@ -16,6 +16,8 @@ object Main {
     ScalactiveConfig.defaultTitle = Some("sruru")
     AppNames.init("sruru")
     Theme.apply()
+    // 保存の帯（未保存の印）と ⌘S・Ctrl+S での保存
+    SaveBar.install()
     // お知らせは 5 秒（エラーは 9 秒）で消す
     Toasts.duration = 5000
     // 共通部品（PWA の購読など）の更新の要求にも CSRF 対策のヘッダーを付ける

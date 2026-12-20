@@ -63,7 +63,7 @@ def pol(s: State) = s.policy.mapC(_.toList)
         <label class="field"><span>名前</span><input type="text" v-model="s.name" placeholder="社内 CA"></label>
         <label class="field"><span>認証局の証明書（PEM）</span><textarea class="code" v-model="s.pem" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
         <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
-        <div class="actions"><button type="button" @click="s.adding := false">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">追加</button></div>
+        <div class="actions save-actions"><button type="button" @click="s.adding := false">キャンセル</button><button type="submit" class="primary" :disabled="s.busy">追加</button></div>
       </form>
     </Modal>
   </section>

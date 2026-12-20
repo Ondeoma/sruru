@@ -84,7 +84,7 @@ def parentName(props: Props, id: UUID): String = props.groups.find(_.id == id).m
       <GroupPolicyFields :e="s.pol" />
     </section>
     <p v-if="!props.withPolicy" class="small muted">ポリシーの上書きは、作った後のグループの画面で設定できます。</p>
-    <div :class='if (props.withPolicy) "savebar" else "actions"'>
+    <div :class='if (props.withPolicy) "savebar" else "actions save-actions"'>
       <p v-if="s.error.v.nonEmpty" class="error small">{{ s.error }}</p>
       <template v-for="c in props.onCancel.toList"><button type="button" @click="c(())">キャンセル</button></template>
       <button type="submit" class="primary" :disabled="s.busy">{{ if (props.group.isDefined) "保存" else "作る" }}</button>
