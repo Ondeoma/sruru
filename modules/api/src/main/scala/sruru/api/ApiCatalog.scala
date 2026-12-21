@@ -41,7 +41,7 @@ object ApiCatalog {
     Endpoint(
       "GET",
       "/api/directory/groups?q=&limit=",
-      "サービスが、グループを名前の一部で探す（Basic. 機密クライアントのみ. 名前は groups クレームと同じ） → {groups: [{name, description}]}"
+      "サービスが、グループを名前の一部で探す（Basic. 機密クライアントのみ. 名前は groups クレームと同じ） → {groups: [{name}]}"
     ),
     Endpoint(
       "POST",

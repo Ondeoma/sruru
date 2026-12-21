@@ -150,7 +150,7 @@ curl -u "$CLIENT_ID:$CLIENT_SECRET" 'https://sruru.example.com/api/directory/use
 
 ```bash
 curl -u "$CLIENT_ID:$CLIENT_SECRET" 'https://sruru.example.com/api/directory/groups?q=営業&limit=10'
-# → {"groups": [{"name": "営業部", "description": ""}]}
+# → {"groups": [{"name": "営業部"}]}
 ```
 
 - 認証は `GET /api/directory/users` と同じ（機密クライアントの Basic）。

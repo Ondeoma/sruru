@@ -56,7 +56,7 @@ final class DirectoryRoutes(users: UserStore,
       groups.all.flatMap { gs =>
         val found = gs.filter(g => q.isEmpty || g.name.toLowerCase.contains(q)).take(limit)
         Ok(Json.obj("groups" ->
-          found.map(g => Json.obj("name" -> g.name.asJson, "description" -> g.description.asJson)).asJson))
+          found.map(g => Json.obj("name" -> g.name.asJson)).asJson))
       }
     }
 
