@@ -14,6 +14,7 @@ import sruru.db.*
  * 知っている利用者がいまも使えるかを照らし合わせる（知らせの取りこぼしに備えて、1日1回など）.
  * クライアントの認証は Authorization: Basic（機密クライアントだけ）. 探して返すのは、アクセスを制限したアプリならアクセスを許したグループの人だけ.
  * sub はそのクライアントの ID トークンと同じ値（subMode に従う）、email は確認済みのアドレスだけ.
+ * グループ（groups）は、ID トークンの groups クレームと同じ名前で返す（まだだれもそのグループでログインしていないサービスでも、共有の相手に選べるように）.
  */
 final class DirectoryRoutes(users: UserStore,
                             groups: GroupStore,
@@ -27,6 +28,7 @@ final class DirectoryRoutes(users: UserStore,
 
   val routes: HttpRoutes[IO] = HttpRoutes.of[IO] {
     case req @ GET -> Root / "api" / "directory" / "users" => getUsers(req)
+    case req @ GET -> Root / "api" / "directory" / "groups" => getGroups(req)
     case req @ POST -> Root / "api" / "directory" / "status" => postStatus(req)
   }
 
@@ -44,6 +46,18 @@ final class DirectoryRoutes(users: UserStore,
           Json.obj("sub" -> Claims.sub(u, oc).asJson, "name" -> u.name.asJson, "email" -> u.verifiedEmail.asJson)
         ).asJson))
       } yield res
+    }
+
+  /** 名前に q を含むグループ（大文字小文字は区別しない. q が空ならすべて）を、名前の順に limit 件まで. */
+  private def getGroups(req: Request[IO]): IO[Response[IO]] =
+    withClient(req) { (_, _) =>
+      val q = param(req, "q").getOrElse("").trim.toLowerCase
+      val limit = param(req, "limit").flatMap(_.toIntOption).fold(10)(n => math.max(1, math.min(MaxLimit, n)))
+      groups.all.flatMap { gs =>
+        val found = gs.filter(g => q.isEmpty || g.name.toLowerCase.contains(q)).take(limit)
+        Ok(Json.obj("groups" ->
+          found.map(g => Json.obj("name" -> g.name.asJson, "description" -> g.description.asJson)).asJson))
+      }
     }
 
   /**

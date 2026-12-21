@@ -370,4 +370,28 @@ class MagicLinkSpec extends DbSuite {
       _ = assert(!subs.contains(out.id.toString), ok._2.noSpaces)
     } yield ()
   }
+
+  withEnv("GET /api/directory/groups: 機密クライアントが、名前の一部でグループを探せる") { env =>
+    def call(app: HttpApp[IO], id: String, secret: String, q: String): IO[(Status, Json)] =
+      app.run(
+        Request[IO](Method.GET, uri"/api/directory/groups".withQueryParam("q", q))
+          .putHeaders(Authorization(BasicCredentials(id, secret)))
+      ).flatMap(r => r.as[Json].map(r.status -> _))
+    for {
+      ac <- env.client()
+      (a, oc) = ac
+      groups = new GroupStore(env.xa)
+      tag = UUID.randomUUID().toString.take(8)
+      _ <- groups.create(NewGroup(s"DirG-$tag-営業"))
+      _ <- groups.create(NewGroup(s"other-$tag"))
+      app = new DirectoryRoutes(env.users, groups, env.apps, null, cfg).routes.orNotFound
+      bad <- call(app, oc.clientId, "wrong", tag)
+      _ = assertEquals(bad._1, Status.Unauthorized)
+      ok <- call(app, oc.clientId, Secret, s"dirg-$tag")
+      names =
+        ok._2.hcursor.downField("groups").as[List[Json]].toOption.get.flatMap(_.hcursor.get[String]("name").toOption)
+      _ = assertEquals(ok._1, Status.Ok)
+      _ = assertEquals(names, List(s"DirG-$tag-営業"))
+    } yield ()
+  }
 }

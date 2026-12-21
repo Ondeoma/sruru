@@ -39,6 +39,11 @@ object ApiCatalog {
       "サービスが、使える利用者を探す（Authorization: Basic client_id:client_secret. 機密クライアントのみ） → {users: [{sub, name, email}]}"
     ),
     Endpoint(
+      "GET",
+      "/api/directory/groups?q=&limit=",
+      "サービスが、グループを名前の一部で探す（Basic. 機密クライアントのみ. 名前は groups クレームと同じ） → {groups: [{name, description}]}"
+    ),
+    Endpoint(
       "POST",
       "/api/directory/status",
       "サービスが、利用者がいまも使えるかを照らし合わせる（Basic. 機密クライアントのみ） {subs: [..500件まで]} → {users: [{sub, status: active|revoked|unknown, reason?}]}"
