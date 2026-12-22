@@ -48,6 +48,13 @@ object ApiCatalog {
       "/api/directory/status",
       "サービスが、利用者がいまも使えるかを照らし合わせる（Basic. 機密クライアントのみ） {subs: [..500件まで]} → {users: [{sub, status: active|revoked|unknown, reason?}]}"
     ),
+    Endpoint("GET", "/api/directory/settings", "サービスが、連携の設定を読む（Basic. 機密クライアントのみ） → {avatarSync}"),
+    Endpoint(
+      "PUT",
+      "/api/directory/avatar?sub=",
+      "サービスが、利用者の上げたアイコンを sruru のアイコンにする（Basic. アイコンの連携を有効にしたアプリだけ. 本文は PNG・JPEG・WebP・GIF） → 204"
+    ),
+    Endpoint("DELETE", "/api/directory/avatar?sub=", "サービスが、利用者の sruru のアイコンを外す（Basic. アイコンの連携を有効にしたアプリだけ） → 204"),
     Endpoint("GET", "/auth/cert?flow={flowId}", "クライアント証明書でログイン（ブラウザで開く）"),
     Endpoint("GET", "/auth/fed/{slug}/start?flow={flowId}", "外部の IdP でログイン（ブラウザで開く）"),
     Endpoint("GET", "/api/auth-requests/{requestId}", "認可の要求（アプリ名・スコープ） → AuthRequestDto"),

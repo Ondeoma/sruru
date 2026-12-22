@@ -310,7 +310,8 @@ final class AdminAppRoutes(dir: Directory,
         )
       ),
       Some(a.createdAt),
-      a.mcpResource
+      a.mcpResource,
+      a.avatarSync
     )
 
   /** http・https の URL. */
@@ -400,7 +401,8 @@ final class AdminAppRoutes(dir: Directory,
       r.restrictAccess,
       now,
       now,
-      mcpResource = r.mcpResource.flatMap(McpResource.normalize)
+      mcpResource = r.mcpResource.flatMap(McpResource.normalize),
+      avatarSync = r.avatarSync
     )
 
   private def oidcCfg(id: UUID, o: OidcDto, slug: String, secret: Option[Array[Byte]]): OidcClientConfig =

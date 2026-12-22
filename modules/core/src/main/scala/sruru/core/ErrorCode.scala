@@ -104,6 +104,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case OAuthRedirectMismatch extends ErrorCode("SRURU-2070", 400, "戻り先（redirect_uri）が登録されたものと一致しません")
   case OAuthLoginExpired extends ErrorCode("SRURU-2071", 401, "ログインが切れました。連携元の画面からやり直してください")
   case OAuthPageExpired extends ErrorCode("SRURU-2072", 403, "画面の有効期限が切れました。連携元の画面からやり直してください")
+  case DirectoryAvatarSyncOff extends ErrorCode("SRURU-2073", 403, "このアプリケーションは、アイコンを sruru と連携していません")
+  case DirectoryUserNotFound extends ErrorCode("SRURU-2074", 404, "その利用者は、このアプリケーションを使えないか、見つかりません")
   case UsernameTaken extends ErrorCode("SRURU-3001", 409, "このユーザー名は使われています")
   case UserNotFound extends ErrorCode("SRURU-3002", 404, "ユーザーが見つかりません")
   case AdminSelfDemote extends ErrorCode("SRURU-3003", 400, "自分の管理者の権限を外したり、自分を無効にしたりはできません")

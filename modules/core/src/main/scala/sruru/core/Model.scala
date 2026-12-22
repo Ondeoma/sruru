@@ -132,7 +132,9 @@ final case class Application(id: UUID,
                              /** ドメインの上書きのロゴ（brand_logos の ID. AppStore.atSite で読んだときだけ） */
                              logo: Option[String] = None,
                              /** MCP のリソースの URL（resource で指定され、アクセストークンの aud になる）. 無ければ MCP 用のトークンは出さない */
-                             mcpResource: Option[String] = None)
+                             mcpResource: Option[String] = None,
+                             /** アイコンの連携（サービスで上げたアイコンを sruru のアイコンにし、サービスは sruru のアイコンを出す） */
+                             avatarSync: Boolean = false)
 
 /** ドメインごとのアプリケーションの上書き（None の項目はアプリケーションの値のまま）. */
 final case class AppDomainOverride(domainId: UUID,

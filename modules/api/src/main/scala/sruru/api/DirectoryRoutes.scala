@@ -1,6 +1,7 @@
 package sruru.api
 
 import cats.effect.*
+import cats.syntax.all.*
 import io.circe.{Decoder, Json}
 import io.circe.syntax.*
 import org.http4s.*
@@ -30,6 +31,9 @@ final class DirectoryRoutes(users: UserStore,
     case req @ GET -> Root / "api" / "directory" / "users" => getUsers(req)
     case req @ GET -> Root / "api" / "directory" / "groups" => getGroups(req)
     case req @ POST -> Root / "api" / "directory" / "status" => postStatus(req)
+    case req @ GET -> Root / "api" / "directory" / "settings" => getSettings(req)
+    case req @ PUT -> Root / "api" / "directory" / "avatar" => putAvatar(req)
+    case req @ DELETE -> Root / "api" / "directory" / "avatar" => deleteAvatar(req)
   }
 
   private def getUsers(req: Request[IO]): IO[Response[IO]] =
@@ -85,6 +89,44 @@ final class DirectoryRoutes(users: UserStore,
             ).asJson))
           } yield res
       }
+    }
+
+  /** このアプリケーションの連携の設定（avatarSync: アイコンを sruru と連携する）. サービスは数分ごとに読み直す. */
+  private def getSettings(req: Request[IO]): IO[Response[IO]] =
+    withClient(req)((app, _) => Ok(Json.obj("avatarSync" -> app.avatarSync.asJson)))
+
+  /**
+   * アイコンの連携: サービスで利用者が上げたアイコンを、その人の sruru のアイコンにする（?sub=. 本文は画像）.
+   * 連携を有効にしたアプリだけ. 相手はこのアプリを使える人だけ（sub はこのクライアントの subMode で解く）.
+   */
+  private def putAvatar(req: Request[IO]): IO[Response[IO]] =
+    withAvatarUser(req)(u =>
+      Conv.readImage(req, cfg.maxAvatarBytes).flatMap {
+        case Left(e) => err(ErrorCode.InvalidInput, e)
+        case Right(img) => users.setAvatar(u.id, Some(img)) *> NoContent()
+      }
+    )
+
+  /** アイコンの連携: その人の sruru のアイコンを外す（代わりの画像か、頭文字に戻る）. */
+  private def deleteAvatar(req: Request[IO]): IO[Response[IO]] =
+    withAvatarUser(req)(u => users.setAvatar(u.id, None) *> NoContent())
+
+  private def withAvatarUser(req: Request[IO])(f: User => IO[Response[IO]]): IO[Response[IO]] =
+    withClient(req) { (app, oc) =>
+      if !app.avatarSync then err(ErrorCode.DirectoryAvatarSyncOff)
+      else
+        param(req, "sub").filter(_.nonEmpty) match {
+          case None => err(ErrorCode.InvalidInput, "sub がありません")
+          case Some(sub) =>
+            for {
+              found <- users.subCandidates(List(sub))
+              user = found.find(u => Claims.sub(u, oc) == sub)
+              usable <- user.flatTraverse(u =>
+                access.checkMany(List(u), app, oc).map(_.get(u.id).collect { case Right(_) => u })
+              )
+              res <- usable.fold(err(ErrorCode.DirectoryUserNotFound))(f)
+            } yield res
+        }
     }
 
   /** 機密クライアントの Basic 認証を確かめて f を呼ぶ. 応答は控えさせない. */

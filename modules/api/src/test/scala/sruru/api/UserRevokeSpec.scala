@@ -376,4 +376,51 @@ class UserRevokeSpec extends DbSuite {
       _ <- List(in, out, off).traverse_(u => env.users.delete(u.id))
     } yield ()
   }
+
+  withDb("アイコンの連携: 設定を読み、有効なアプリだけが使える人のアイコンを置き換え・外せる") { env =>
+    val png = Array[Byte](0x89.toByte, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0)
+    def run(app: HttpApp[IO], id: String, req: Request[IO]): IO[(Status, Json)] =
+      app.run(req.putHeaders(Authorization(BasicCredentials(id, Secret)))).flatMap(r =>
+        r.as[Json].handleError(_ => Json.Null).map(r.status -> _)
+      )
+    def put(sub: String): Request[IO] =
+      Request[IO](Method.PUT, uri"/api/directory/avatar".withQueryParam("sub", sub)).withEntity(png)
+        .withContentType(headers.`Content-Type`(MediaType.image.png))
+    def code(j: Json): Option[String] = j.hcursor.get[String]("code").toOption
+    for {
+      ac <- env.client(subMode = "username", restrict = true)
+      (a, oc) = ac
+      g <- env.groups.create(NewGroup(s"av-${env.tag}")).map(_.toOption.get)
+      _ <- env.apps.setAccessGroups(a.id, List(g.id))
+      in <- env.user("av-in")
+      out <- env.user("av-out")
+      _ <- env.groups.addMember(g.id, in.id)
+      app = new DirectoryRoutes(env.users, env.groups, env.apps, null, cfg).routes.orNotFound
+      off <- run(app, oc.clientId, Request[IO](Method.GET, uri"/api/directory/settings"))
+      _ = assertEquals(off._2.hcursor.get[Boolean]("avatarSync").toOption, Some(false))
+      // 連携していないアプリは置けない
+      denied <- run(app, oc.clientId, put(in.username))
+      _ = assertEquals(code(denied._2), Some(ErrorCode.DirectoryAvatarSyncOff.code))
+      _ <- env.apps.save(a.copy(avatarSync = true))
+      on <- run(app, oc.clientId, Request[IO](Method.GET, uri"/api/directory/settings"))
+      _ = assertEquals(on._2.hcursor.get[Boolean]("avatarSync").toOption, Some(true))
+      // 使えない人・知らない人・別の形の sub には置けない
+      outside <- run(app, oc.clientId, put(out.username))
+      _ = assertEquals(code(outside._2), Some(ErrorCode.DirectoryUserNotFound.code))
+      byId <- run(app, oc.clientId, put(in.id.toString))
+      _ = assertEquals(code(byId._2), Some(ErrorCode.DirectoryUserNotFound.code))
+      ok <- run(app, oc.clientId, put(in.username))
+      _ = assertEquals(ok._1, Status.NoContent)
+      set <- env.users.find(in.id)
+      _ = assert(set.exists(_.hasAvatar))
+      gone <-
+        run(app, oc.clientId, Request[IO](Method.DELETE, uri"/api/directory/avatar".withQueryParam("sub", in.username)))
+      _ = assertEquals(gone._1, Status.NoContent)
+      unset <- env.users.find(in.id)
+      _ = assert(unset.exists(!_.hasAvatar))
+      _ <- env.cleanup(a.id)
+      _ <- env.groups.delete(g.id)
+      _ <- List(in, out).traverse_(u => env.users.delete(u.id))
+    } yield ()
+  }
 }
