@@ -396,6 +396,9 @@ class UserRevokeSpec extends DbSuite {
       out <- env.user("av-out")
       _ <- env.groups.addMember(g.id, in.id)
       app = new DirectoryRoutes(env.users, env.groups, env.apps, null, cfg).routes.orNotFound
+      // 既定は連携する
+      _ = assert(a.avatarSync)
+      _ <- env.apps.save(a.copy(avatarSync = false))
       off <- run(app, oc.clientId, Request[IO](Method.GET, uri"/api/directory/settings"))
       _ = assertEquals(off._2.hcursor.get[Boolean]("avatarSync").toOption, Some(false))
       // 連携していないアプリは置けない

@@ -134,7 +134,7 @@ final case class Application(id: UUID,
                              /** MCP のリソースの URL（resource で指定され、アクセストークンの aud になる）. 無ければ MCP 用のトークンは出さない */
                              mcpResource: Option[String] = None,
                              /** アイコンの連携（サービスで上げたアイコンを sruru のアイコンにし、サービスは sruru のアイコンを出す） */
-                             avatarSync: Boolean = false)
+                             avatarSync: Boolean = true)
 
 /** ドメインごとのアプリケーションの上書き（None の項目はアプリケーションの値のまま）. */
 final case class AppDomainOverride(domainId: UUID,

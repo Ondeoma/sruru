@@ -16,7 +16,7 @@ case class State(app: RV[Option[AppDto]] = RV(None), protocol: RV[String] = RV("
                  groups: RV[List[GroupDto]] = RV(Nil),
                  slug: RV[String] = RV(""), name: RV[String] = RV(""), desc: RV[String] = RV(""), launchUrl: RV[String] = RV(""), mcpResource: RV[String] = RV(""),
                  enabled: RV[Boolean] = RV(true), showInPortal: RV[Boolean] = RV(true), requireMfa: RV[Boolean] = RV(false),
-                 ipAllow: RV[String] = RV(""), restrict: RV[Boolean] = RV(false), avatarSync: RV[Boolean] = RV(false), accessGroups: RV[List[String]] = RV(Nil),
+                 ipAllow: RV[String] = RV(""), restrict: RV[Boolean] = RV(false), avatarSync: RV[Boolean] = RV(true), accessGroups: RV[List[String]] = RV(Nil),
                  mappings: RV[List[MappingRow]] = RV(Nil),
                  // OIDC
                  clientId: RV[String] = RV(""), confidential: RV[Boolean] = RV(true), redirects: RV[String] = RV(""), postLogout: RV[String] = RV(""),
