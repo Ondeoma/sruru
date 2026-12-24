@@ -632,22 +632,27 @@ final class OidcRoutes(protected val apps: AppStore,
                               case (true, true) =>
                                 val narrowed = f.get("scope").map(_.split(' ').filter(_.nonEmpty).toList)
                                 val scopes = narrowed.fold(t.scopes)(_.filter(t.scopes.contains))
-                                tokens.markRefreshUsed(t.id, now).flatMap {
-                                  case false => oauthErr(OAuthError("invalid_grant", "リフレッシュトークンはすでに使われています"))
-                                  case true => issue(
-                                      grant,
-                                      app,
-                                      c,
-                                      u,
-                                      t.loginId,
-                                      scopes,
-                                      t.authTime,
-                                      t.amr,
-                                      None,
-                                      Some(t.family),
-                                      now,
-                                      f.get("resource")
-                                    ).flatMap(_.fold(oauthErr, json))
+                                // 出せるかを確かめてから使ったことにする（resource の誤りだけで、使える refresh_token を失わせない）
+                                mcpBinding(scopes, u, f.get("resource")).flatMap {
+                                  case Left(e) => oauthErr(e)
+                                  case Right(mcp) => tokens.markRefreshUsed(t.id, now).flatMap {
+                                      case false =>
+                                        oauthErr(OAuthError("invalid_grant", "リフレッシュトークンはすでに使われています"))
+                                      case true => issueBound(
+                                          grant,
+                                          app,
+                                          c,
+                                          u,
+                                          t.loginId,
+                                          scopes,
+                                          t.authTime,
+                                          t.amr,
+                                          None,
+                                          Some(t.family),
+                                          now,
+                                          mcp
+                                        ).flatMap(json)
+                                    }
                                 }
                             }
                           case None => oauthErr(OAuthError("invalid_grant", "ユーザーが見つかりません"))

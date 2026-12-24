@@ -46,7 +46,10 @@ trait RouteSupport extends sbirds.http.RouteHelpers {
       case Left(_) => err(ErrorCode.JsonBodyUnreadable)
       case Right(j) =>
         j.as[A] match {
-          case Left(e) => err(ErrorCode.RequestBodyInvalid, s"本文の形式が正しくありません: ${e.getMessage.take(200)}")
+          case Left(e) => err(
+              ErrorCode.RequestBodyInvalid,
+              s"本文の形式が正しくありません: ${e.pathToRootString.filter(_.nonEmpty).getOrElse("形式").take(200)}"
+            )
           case Right(a) => f(a)
         }
     }

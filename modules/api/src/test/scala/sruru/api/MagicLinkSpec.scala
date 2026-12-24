@@ -360,7 +360,7 @@ class MagicLinkSpec extends DbSuite {
       _ <- groups.addMember(g.id, in.id)
       _ <- env.apps.save(a.copy(restrictAccess = true))
       _ <- env.apps.setAccessGroups(a.id, List(g.id))
-      app = new DirectoryRoutes(env.users, groups, env.apps, null, cfg).routes.orNotFound
+      app = new DirectoryRoutes(env.users, groups, env.apps, null, null, cfg).routes.orNotFound
       bad <- call(app, oc.clientId, "wrong", "magic-")
       _ = assertEquals(bad._1, Status.Unauthorized)
       ok <- call(app, oc.clientId, Secret, "magic-")
@@ -368,6 +368,11 @@ class MagicLinkSpec extends DbSuite {
       _ = assertEquals(ok._1, Status.Ok)
       _ = assert(subs.contains(in.id.toString), ok._2.noSpaces) // subMode が id のクライアント
       _ = assert(!subs.contains(out.id.toString), ok._2.noSpaces)
+      // アプリの設定で止めたら断る（グループの設定とは別）
+      now <- env.apps.find(a.id).map(_.get)
+      _ <- env.apps.save(now.copy(directoryUsers = false))
+      off <- call(app, oc.clientId, Secret, "magic-")
+      _ = assertEquals((off._1, off._2.hcursor.get[String]("code").toOption), (Status.Forbidden, Some("SRURU-2075")))
     } yield ()
   }
 
@@ -384,7 +389,7 @@ class MagicLinkSpec extends DbSuite {
       tag = UUID.randomUUID().toString.take(8)
       _ <- groups.create(NewGroup(s"DirG-$tag-営業"))
       _ <- groups.create(NewGroup(s"other-$tag"))
-      app = new DirectoryRoutes(env.users, groups, env.apps, null, cfg).routes.orNotFound
+      app = new DirectoryRoutes(env.users, groups, env.apps, null, null, cfg).routes.orNotFound
       bad <- call(app, oc.clientId, "wrong", tag)
       _ = assertEquals(bad._1, Status.Unauthorized)
       ok <- call(app, oc.clientId, Secret, s"dirg-$tag")
@@ -392,6 +397,9 @@ class MagicLinkSpec extends DbSuite {
         ok._2.hcursor.downField("groups").as[List[Json]].toOption.get.flatMap(_.hcursor.get[String]("name").toOption)
       _ = assertEquals(ok._1, Status.Ok)
       _ = assertEquals(names, List(s"DirG-$tag-営業"))
+      _ <- env.apps.save(a.copy(directoryGroups = false))
+      off <- call(app, oc.clientId, Secret, s"dirg-$tag")
+      _ = assertEquals((off._1, off._2.hcursor.get[String]("code").toOption), (Status.Forbidden, Some("SRURU-2076")))
     } yield ()
   }
 }

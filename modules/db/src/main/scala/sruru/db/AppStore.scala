@@ -25,7 +25,8 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
   private val appCols =
     fr"""a.id, a.slug, coalesce(d.name, a.name), coalesce(d.description, a.description), a.protocol,
     coalesce(d.enabled, a.enabled), a.launch_url, coalesce(d.show_in_portal, a.show_in_portal), a.icon_updated_at,
-    a.require_mfa, a.ip_allow, a.restrict_access, a.created_at, a.updated_at, d.logo, a.mcp_resource, a.avatar_sync"""
+    a.require_mfa, a.ip_allow, a.restrict_access, a.created_at, a.updated_at, d.logo, a.mcp_resource, a.avatar_sync,
+    a.directory_users, a.directory_groups"""
   private def appFrom(dom: Option[UUID]): Fragment =
     fr"from applications a left join application_domain_overrides d on d.app_id = a.id and d.domain_id = $dom"
 
@@ -60,9 +61,11 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
     conflict(a).flatMap {
       case Some(e) => fail(e)
       case None =>
-        sql"""insert into applications (id, slug, name, description, protocol, enabled, launch_url, show_in_portal, require_mfa, ip_allow, restrict_access, mcp_resource, avatar_sync)
+        sql"""insert into applications (id, slug, name, description, protocol, enabled, launch_url, show_in_portal, require_mfa, ip_allow, restrict_access, mcp_resource, avatar_sync,
+                directory_users, directory_groups)
               values (${a.id}, ${a.slug}, ${a.name}, ${a.description}, ${a.protocol}, ${a.enabled}, ${a.launchUrl}, ${a.showInPortal},
-                ${a.requireMfa}, ${a.ipAllow.toArray}, ${a.restrictAccess}, ${a.mcpResource}, ${a.avatarSync})""".update.run *>
+                ${a.requireMfa}, ${a.ipAllow.toArray}, ${a.restrictAccess}, ${a.mcpResource}, ${a.avatarSync},
+                ${a.directoryUsers}, ${a.directoryGroups})""".update.run *>
           oidc.traverse_(insertOidc) *> saml.traverse_(insertSaml) *>
           selectApp(None, fr"where a.id = ${a.id}").unique.map(Right(_))
     }
@@ -78,7 +81,8 @@ final class AppStore(xa: Transactor[IO], site: IO[Option[UUID]] = IO.pure(None))
         ) *>
           sql"""update applications set slug = ${a.slug}, name = ${a.name}, description = ${a.description}, enabled = ${a.enabled},
                 launch_url = ${a.launchUrl}, show_in_portal = ${a.showInPortal}, require_mfa = ${a.requireMfa}, ip_allow = ${a.ipAllow.toArray},
-                restrict_access = ${a.restrictAccess}, mcp_resource = ${a.mcpResource}, avatar_sync = ${a.avatarSync}, updated_at = now() where id = ${a.id}""".update.run *>
+                restrict_access = ${a.restrictAccess}, mcp_resource = ${a.mcpResource}, avatar_sync = ${a.avatarSync},
+                directory_users = ${a.directoryUsers}, directory_groups = ${a.directoryGroups}, updated_at = now() where id = ${a.id}""".update.run *>
           selectApp(None, fr"where a.id = ${a.id}").option.map(_.toRight(AppError(ErrorCode.AppNotFound)))
     }
   )

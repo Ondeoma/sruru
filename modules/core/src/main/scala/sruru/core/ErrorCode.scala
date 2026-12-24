@@ -106,6 +106,8 @@ enum ErrorCode(val code: String, val status: Int, val message: String) extends s
   case OAuthPageExpired extends ErrorCode("SRURU-2072", 403, "画面の有効期限が切れました。連携元の画面からやり直してください")
   case DirectoryAvatarSyncOff extends ErrorCode("SRURU-2073", 403, "このアプリケーションは、アイコンを sruru と連携していません")
   case DirectoryUserNotFound extends ErrorCode("SRURU-2074", 404, "その利用者は、このアプリケーションを使えないか、見つかりません")
+  case DirectoryUsersOff extends ErrorCode("SRURU-2075", 403, "このアプリケーションからは、利用者を探せません（アプリの設定で止めています）")
+  case DirectoryGroupsOff extends ErrorCode("SRURU-2076", 403, "このアプリケーションからは、グループを探せません（アプリの設定で止めています）")
   case UsernameTaken extends ErrorCode("SRURU-3001", 409, "このユーザー名は使われています")
   case UserNotFound extends ErrorCode("SRURU-3002", 404, "ユーザーが見つかりません")
   case AdminSelfDemote extends ErrorCode("SRURU-3003", 400, "自分の管理者の権限を外したり、自分を無効にしたりはできません")

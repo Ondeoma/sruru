@@ -36,19 +36,23 @@ object ApiCatalog {
     Endpoint(
       "GET",
       "/api/directory/users?q=&limit=",
-      "サービスが、使える利用者を探す（Authorization: Basic client_id:client_secret. 機密クライアントのみ） → {users: [{sub, name, email}]}"
+      "サービスが、使える利用者を探す（Authorization: Basic client_id:client_secret. 機密クライアントのみ. アプリの設定で止められる） → {users: [{sub, name, email}]}"
     ),
     Endpoint(
       "GET",
       "/api/directory/groups?q=&limit=",
-      "サービスが、グループを名前の一部で探す（Basic. 機密クライアントのみ. 名前は groups クレームと同じ） → {groups: [{name}]}"
+      "サービスが、グループを名前の一部で探す（Basic. 機密クライアントのみ. 名前は groups クレームと同じ. アプリの設定で止められる） → {groups: [{name}]}"
     ),
     Endpoint(
       "POST",
       "/api/directory/status",
       "サービスが、利用者がいまも使えるかを照らし合わせる（Basic. 機密クライアントのみ） {subs: [..500件まで]} → {users: [{sub, status: active|revoked|unknown, reason?}]}"
     ),
-    Endpoint("GET", "/api/directory/settings", "サービスが、連携の設定を読む（Basic. 機密クライアントのみ） → {avatarSync}"),
+    Endpoint(
+      "GET",
+      "/api/directory/settings",
+      "サービスが、連携の設定を読む（Basic. 機密クライアントのみ） → {avatarSync, directoryUsers, directoryGroups}"
+    ),
     Endpoint(
       "PUT",
       "/api/directory/avatar?sub=",

@@ -311,7 +311,9 @@ final class AdminAppRoutes(dir: Directory,
       ),
       Some(a.createdAt),
       a.mcpResource,
-      a.avatarSync
+      a.avatarSync,
+      a.directoryUsers,
+      a.directoryGroups
     )
 
   /** http・https の URL. */
@@ -402,7 +404,9 @@ final class AdminAppRoutes(dir: Directory,
       now,
       now,
       mcpResource = r.mcpResource.flatMap(McpResource.normalize),
-      avatarSync = r.avatarSync
+      avatarSync = r.avatarSync,
+      directoryUsers = r.directoryUsers,
+      directoryGroups = r.directoryGroups
     )
 
   private def oidcCfg(id: UUID, o: OidcDto, slug: String, secret: Option[Array[Byte]]): OidcClientConfig =

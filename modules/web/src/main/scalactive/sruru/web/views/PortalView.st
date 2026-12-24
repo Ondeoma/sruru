@@ -10,7 +10,7 @@ import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 // ポータル（使えるアプリケーションの一覧）. タイルをドラッグして並べ替えられる（本人だけの並び. サーバーに保存する）.
 case class State(apps: RV[List[AppBriefDto]] = RV(Nil), loaded: RV[Boolean] = RV(false), q: RV[String] = RV(""),
-                 dragging: RV[Option[UUID]] = RV(None), before: RV[List[UUID]] = RV(Nil))
+                 dnd: DragDrop[UUID, UUID] = useDragDrop(), before: RV[List[UUID]] = RV(Nil))
 
 def initState() = State()
 
@@ -39,33 +39,31 @@ def shown(s: State) = computed {
 // タイルは起動の URL へのリンク. 新しいタブで開き（ポータルは残しておく）、右クリックのメニューやリンクのコピーも使える.
 // 起動の URL がないアプリは href を付けない（None なら属性が外れる）
 def cls(s: State, a: AppBriefDto): String =
-  "tile" + (if (a.launchUrl.isEmpty) " disabled" else "") + (if (s.dragging.v.contains(a.id)) " dragging" else "")
+  "tile" + (if (a.launchUrl.isEmpty) " disabled" else "") + (if (s.dnd.isDragging(a.id)) " dragging" else "")
 
 // ---------------------------------------------------------------- 並べ替え（絞り込んでいる間はしない）
 
 def canDrag(s: State): String = if (s.q.v.trim.isEmpty && s.apps.v.size > 1) "true" else "false"
 
 def start(s: State, a: AppBriefDto, e: dom.Event): Unit = {
-  val dt = e.asInstanceOf[dom.DragEvent].dataTransfer
-  dt.effectAllowed = dom.DataTransferEffectAllowedKind.move
-  dt.setData("text/plain", a.id.toString)   // Firefox はデータがないとドラッグを始めない
   s.before := s.apps.v.map(_.id)
-  s.dragging := Some(a.id)
+  s.dnd.start(a.id, e)
 }
 
 /** ドラッグ中のタイルを、上に重なったタイルの位置へ動かす（離す前から並びが変わって見える）. */
-def over(s: State, target: AppBriefDto): Unit = s.dragging.v.filter(_ != target.id).foreach { id =>
-  val list = s.apps.v
-  list.find(_.id == id).foreach { moving =>
-    val rest = list.filterNot(_.id == id)
-    val to   = list.indexWhere(_.id == target.id)
-    s.apps := rest.patch(to, List(moving), 0)
+def over(s: State, target: AppBriefDto, e: dom.Event): Unit = {
+  s.dnd.over(target.id, e)
+  s.dnd.item.v.filter(_ != target.id).foreach { id =>
+    val list = s.apps.v
+    list.find(_.id == id).foreach { moving =>
+      s.apps := list.filterNot(_.id == id).patch(list.indexWhere(_.id == target.id), List(moving), 0)
+    }
   }
 }
 
 /** 離したら保存する（並びが変わったときだけ）. */
-def end(s: State): Unit = if (s.dragging.v.isDefined) {
-  s.dragging := None
+def end(s: State): Unit = if (s.dnd.isDragging) {
+  s.dnd.end()
   val now = s.apps.v.map(_.id)
   if (now != s.before.v)
     Toasts.report(Api.putUnit("/api/me/apps/order", AppOrderReq(now).asJson))(_ => Toasts.show("並び順を保存しました"))
@@ -88,7 +86,7 @@ def greeting = Store.me.mapC(_.map(m => s"${m.name} さん").getOrElse(""))
       <a v-if="s.apps.mapC(_.size > 1)" href="#" @click.prevent="reset(s)">名前の順に戻す</a></p>
     <div class="grid">
       <a v-for="a in shown(s)" :key="a.id" :class="cls(s, a)" :href="a.launchUrl" target="_blank" rel="noopener" :title="a.description" :draggable="canDrag(s)"
-         @dragstart="start(s, a, event)" @dragover.prevent="over(s, a)" @drop.prevent="end(s)" @dragend="end(s)">
+         @dragstart="start(s, a, event)" @dragover="over(s, a, event)" @drop.prevent="end(s)" @dragend="end(s)">
         <AppIcon :name="a.name" :iconUrl="a.iconUrl" :size="52" />
         <span class="nm">{{ a.name }}</span>
         <span v-if="a.description.nonEmpty" class="desc">{{ a.description }}</span>

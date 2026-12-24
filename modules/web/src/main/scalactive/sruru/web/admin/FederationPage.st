@@ -158,7 +158,7 @@ def canSync(s: State) = s.kind.mapC(k => k == "google" || k == "entra")
           <label class="field"><span>識別子（英小文字・数字・ハイフン）</span><input type="text" v-model="s.slug" class="mono" autocapitalize="none"></label>
         </div>
         <label v-if='s.kind.v == "entra"' class="field"><span>テナント（ID またはドメイン）</span>
-          <input type="text" :value="s.tenant" @input="setTenant(s, Dom.value(event))" class="mono" placeholder="contoso.onmicrosoft.com"></label>
+          <input type="text" :value="s.tenant" @input="setTenant(s, event.value)" class="mono" placeholder="contoso.onmicrosoft.com"></label>
         <label class="field"><span>発行者（issuer）</span><input type="url" v-model="s.issuer" class="mono" :disabled='s.kind.v == "entra"'></label>
         <div class="grid2">
           <label class="field"><span>クライアント ID</span><input type="text" v-model="s.clientId" class="mono"></label>

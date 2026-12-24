@@ -343,7 +343,7 @@ class UserRevokeSpec extends DbSuite {
       _ <- env.groups.addMember(g.id, in.id)
       _ <- env.groups.addMember(g.id, off.id)
       _ <- env.users.save(off.copy(disabled = true))
-      app = new DirectoryRoutes(env.users, env.groups, env.apps, null, cfg).routes.orNotFound
+      app = new DirectoryRoutes(env.users, env.groups, env.apps, null, null, cfg).routes.orNotFound
       bad <- call(app, oc.clientId, "wrong", subs(List(in.username)))
       _ = assertEquals(bad._1, Status.Unauthorized)
       tooMany <- call(app, oc.clientId, Secret, subs((0 to DirectoryRoutes.MaxStatusSubs).map(_.toString).toList))
@@ -395,7 +395,9 @@ class UserRevokeSpec extends DbSuite {
       in <- env.user("av-in")
       out <- env.user("av-out")
       _ <- env.groups.addMember(g.id, in.id)
-      app = new DirectoryRoutes(env.users, env.groups, env.apps, null, cfg).routes.orNotFound
+      stack = new TestStack(env.xa, cfg)
+      v <- stack.services()
+      app = new DirectoryRoutes(env.users, env.groups, env.apps, v.audit, v.auth, cfg).routes.orNotFound
       // 既定は連携する
       _ = assert(a.avatarSync)
       _ <- env.apps.save(a.copy(avatarSync = false))
@@ -421,6 +423,9 @@ class UserRevokeSpec extends DbSuite {
       _ = assertEquals(gone._1, Status.NoContent)
       unset <- env.users.find(in.id)
       _ = assert(unset.exists(!_.hasAvatar))
+      // どのアプリが変えたかを監査に残す
+      log <- stack.auditStore.search(AuditQuery(targetId = Some(in.id.toString))).map(_._1.map(_.action))
+      _ = assertEquals(log.filter(_.startsWith("user.avatar.")), List("user.avatar.remove", "user.avatar.update"))
       _ <- env.cleanup(a.id)
       _ <- env.groups.delete(g.id)
       _ <- List(in, out).traverse_(u => env.users.delete(u.id))

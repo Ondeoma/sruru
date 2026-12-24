@@ -543,7 +543,9 @@ final case class AppDto(id: UUID,
                         saml: Option[SamlDto] = None,
                         createdAt: Option[Timestamp] = None,
                         mcpResource: Option[String] = None,
-                        avatarSync: Boolean = true) derives ConfiguredCodec
+                        avatarSync: Boolean = true,
+                        directoryUsers: Boolean = true,
+                        directoryGroups: Boolean = true) derives ConfiguredCodec
 
 final case class AppReq(slug: String,
                         name: String,
@@ -562,7 +564,10 @@ final case class AppReq(slug: String,
                         /** MCP のリソースの URL（https://…/mcp） */
                         mcpResource: Option[String] = None,
                         /** アイコンを sruru と連携する */
-                        avatarSync: Boolean = true) derives ConfiguredCodec
+                        avatarSync: Boolean = true,
+                        /** このアプリのサーバーから、使える利用者・グループの名前を探せるか */
+                        directoryUsers: Boolean = true,
+                        directoryGroups: Boolean = true) derives ConfiguredCodec
 
 final case class AppCreatedDto(app: AppDto, clientSecret: Option[String] = None) derives ConfiguredCodec
 final case class SecretDto(clientSecret: Option[String]) derives ConfiguredCodec

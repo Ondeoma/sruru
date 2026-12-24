@@ -20,6 +20,7 @@ import sruru.db.*
 final class DirectoryRoutes(users: UserStore,
                             groups: GroupStore,
                             protected val apps: AppStore,
+                            audit: AuditService,
                             val auth: SessionAuth,
                             protected val cfg: ApiConfig) extends RouteSupport with OAuthEndpoint {
   import DirectoryRoutes.*
@@ -36,33 +37,37 @@ final class DirectoryRoutes(users: UserStore,
     case req @ DELETE -> Root / "api" / "directory" / "avatar" => deleteAvatar(req)
   }
 
+  /** アプリの設定で止めていれば断る（directoryUsers. サービスの側は、知っている人だけを候補にする）. */
   private def getUsers(req: Request[IO]): IO[Response[IO]] =
     withClient(req) { (app, oc) =>
-      val q = param(req, "q").getOrElse("")
-      val limit = param(req, "limit").flatMap(_.toIntOption).fold(10)(n => math.max(1, math.min(MaxLimit, n)))
-      for {
-        groups <- if app.restrictAccess then apps.accessGroups(app.id).map(Some(_)) else IO.pure(None)
-        found <- groups match {
-          case Some(Nil) => IO.pure(Nil) // 制限しているのに許したグループがない = だれも使えない
-          case gs => users.directory(gs, q, limit)
-        }
-        res <- Ok(Json.obj("users" -> found.map(u =>
-          Json.obj("sub" -> Claims.sub(u, oc).asJson, "name" -> u.name.asJson, "email" -> u.verifiedEmail.asJson)
-        ).asJson))
-      } yield res
+      if !app.directoryUsers then err(ErrorCode.DirectoryUsersOff)
+      else
+        for {
+          groups <- if app.restrictAccess then apps.accessGroups(app.id).map(Some(_)) else IO.pure(None)
+          found <- groups match {
+            case Some(Nil) => IO.pure(Nil) // 制限しているのに許したグループがない = だれも使えない
+            case gs => users.directory(gs, param(req, "q").getOrElse(""), limit(req))
+          }
+          res <- Ok(Json.obj("users" -> found.map(u =>
+            Json.obj("sub" -> Claims.sub(u, oc).asJson, "name" -> u.name.asJson, "email" -> u.verifiedEmail.asJson)
+          ).asJson))
+        } yield res
     }
 
-  /** 名前に q を含むグループ（大文字小文字は区別しない. q が空ならすべて）を、名前の順に limit 件まで. */
+  /** 名前に q を含むグループ（大文字小文字は区別しない. q が空ならすべて）を、名前の順に limit 件まで. アプリの設定で止めていれば断る. */
   private def getGroups(req: Request[IO]): IO[Response[IO]] =
-    withClient(req) { (_, _) =>
+    withClient(req) { (app, _) =>
       val q = param(req, "q").getOrElse("").trim.toLowerCase
-      val limit = param(req, "limit").flatMap(_.toIntOption).fold(10)(n => math.max(1, math.min(MaxLimit, n)))
-      groups.all.flatMap { gs =>
-        val found = gs.filter(g => q.isEmpty || g.name.toLowerCase.contains(q)).take(limit)
-        Ok(Json.obj("groups" ->
-          found.map(g => Json.obj("name" -> g.name.asJson)).asJson))
-      }
+      if !app.directoryGroups then err(ErrorCode.DirectoryGroupsOff)
+      else
+        groups.all.flatMap { gs =>
+          val found = gs.filter(g => q.isEmpty || g.name.toLowerCase.contains(q)).take(limit(req))
+          Ok(Json.obj("groups" -> found.map(g => Json.obj("name" -> g.name.asJson)).asJson))
+        }
     }
+
+  private def limit(req: Request[IO]): Int =
+    param(req, "limit").flatMap(_.toIntOption).fold(10)(n => math.max(1, math.min(MaxLimit, n)))
 
   /**
    * 照らし合わせ. sub ごとに active（使える）・revoked（いるが使えない. reason は知らせと同じ）・unknown（その sub の人がいない）.
@@ -91,27 +96,45 @@ final class DirectoryRoutes(users: UserStore,
       }
     }
 
-  /** このアプリケーションの連携の設定（avatarSync: アイコンを sruru と連携する）. サービスは数分ごとに読み直す. */
+  /**
+   * このアプリケーションの連携の設定（avatarSync: アイコンを sruru と連携する. directoryUsers・directoryGroups: 利用者・グループを探せる）.
+   * サービスは数分ごとに読み直す.
+   */
   private def getSettings(req: Request[IO]): IO[Response[IO]] =
-    withClient(req)((app, _) => Ok(Json.obj("avatarSync" -> app.avatarSync.asJson)))
+    withClient(req)((app, _) =>
+      Ok(Json.obj(
+        "avatarSync" -> app.avatarSync.asJson,
+        "directoryUsers" -> app.directoryUsers.asJson,
+        "directoryGroups" -> app.directoryGroups.asJson
+      ))
+    )
 
   /**
    * アイコンの連携: サービスで利用者が上げたアイコンを、その人の sruru のアイコンにする（?sub=. 本文は画像）.
    * 連携を有効にしたアプリだけ. 相手はこのアプリを使える人だけ（sub はこのクライアントの subMode で解く）.
    */
   private def putAvatar(req: Request[IO]): IO[Response[IO]] =
-    withAvatarUser(req)(u =>
+    withAvatarUser(req)((app, u) =>
       Conv.readImage(req, cfg.maxAvatarBytes).flatMap {
         case Left(e) => err(ErrorCode.InvalidInput, e)
-        case Right(img) => users.setAvatar(u.id, Some(img)) *> NoContent()
+        case Right(img) =>
+          users.setAvatar(u.id, Some(img)) *> audited(req, app, u, "user.avatar.update") *> NoContent()
       }
     )
 
   /** アイコンの連携: その人の sruru のアイコンを外す（代わりの画像か、頭文字に戻る）. */
   private def deleteAvatar(req: Request[IO]): IO[Response[IO]] =
-    withAvatarUser(req)(u => users.setAvatar(u.id, None) *> NoContent())
+    withAvatarUser(req)((app, u) =>
+      users.setAvatar(u.id, None) *> audited(req, app, u, "user.avatar.remove") *> NoContent()
+    )
 
-  private def withAvatarUser(req: Request[IO])(f: User => IO[Response[IO]]): IO[Response[IO]] =
+  /** 連携のアプリが変えたことを、どのアプリかと一緒に残す. */
+  private def audited(req: Request[IO], app: Application, u: User, action: String): IO[Unit] =
+    auth.reqCtx(req).flatMap(c =>
+      audit.log(c, None, "api", action, audit.userTarget(u), detail = Json.obj("application" -> app.slug.asJson))
+    )
+
+  private def withAvatarUser(req: Request[IO])(f: (Application, User) => IO[Response[IO]]): IO[Response[IO]] =
     withClient(req) { (app, oc) =>
       if !app.avatarSync then err(ErrorCode.DirectoryAvatarSyncOff)
       else
@@ -124,7 +147,7 @@ final class DirectoryRoutes(users: UserStore,
               usable <- user.flatTraverse(u =>
                 access.checkMany(List(u), app, oc).map(_.get(u.id).collect { case Right(_) => u })
               )
-              res <- usable.fold(err(ErrorCode.DirectoryUserNotFound))(f)
+              res <- usable.fold(err(ErrorCode.DirectoryUserNotFound))(f(app, _))
             } yield res
         }
     }

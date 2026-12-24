@@ -16,7 +16,8 @@ case class State(app: RV[Option[AppDto]] = RV(None), protocol: RV[String] = RV("
                  groups: RV[List[GroupDto]] = RV(Nil),
                  slug: RV[String] = RV(""), name: RV[String] = RV(""), desc: RV[String] = RV(""), launchUrl: RV[String] = RV(""), mcpResource: RV[String] = RV(""),
                  enabled: RV[Boolean] = RV(true), showInPortal: RV[Boolean] = RV(true), requireMfa: RV[Boolean] = RV(false),
-                 ipAllow: RV[String] = RV(""), restrict: RV[Boolean] = RV(false), avatarSync: RV[Boolean] = RV(true), accessGroups: RV[List[String]] = RV(Nil),
+                 ipAllow: RV[String] = RV(""), restrict: RV[Boolean] = RV(false), avatarSync: RV[Boolean] = RV(true),
+                 dirUsers: RV[Boolean] = RV(true), dirGroups: RV[Boolean] = RV(true), accessGroups: RV[List[String]] = RV(Nil),
                  mappings: RV[List[MappingRow]] = RV(Nil),
                  // OIDC
                  clientId: RV[String] = RV(""), confidential: RV[Boolean] = RV(true), redirects: RV[String] = RV(""), postLogout: RV[String] = RV(""),
@@ -65,7 +66,7 @@ def fill(s: State, a: AppDto): Unit = {
   s.app := Some(a)
   s.protocol := a.protocol; s.slug := a.slug; s.name := a.name; s.desc := a.description; s.launchUrl := a.launchUrl.getOrElse(""); s.mcpResource := a.mcpResource.getOrElse("")
   s.enabled := a.enabled; s.showInPortal := a.showInPortal; s.requireMfa := a.requireMfa; s.ipAllow := a.ipAllow.mkString("\n")
-  s.restrict := a.restrictAccess; s.avatarSync := a.avatarSync; s.accessGroups := a.accessGroups.map(_.toString); s.mappings := a.mappings.map(Mappings.row)
+  s.restrict := a.restrictAccess; s.avatarSync := a.avatarSync; s.dirUsers := a.directoryUsers; s.dirGroups := a.directoryGroups; s.accessGroups := a.accessGroups.map(_.toString); s.mappings := a.mappings.map(Mappings.row)
   a.oidc.foreach { o =>
     s.clientId := o.clientId; s.confidential := o.confidential; s.redirects := o.redirectUris.mkString("\n")
     s.postLogout := o.postLogoutRedirectUris.mkString("\n"); s.grants := o.grantTypes; s.scopes := o.scopes.mkString(" ")
@@ -87,7 +88,8 @@ def request(s: State): AppReq = {
   AppReq(
     slug = s.slug.v.trim, name = s.name.v.trim, description = s.desc.v.trim, protocol = s.protocol.v, enabled = s.enabled.v,
     launchUrl = Fmt.opt(s.launchUrl.v), mcpResource = Fmt.opt(s.mcpResource.v), showInPortal = s.showInPortal.v, requireMfa = s.requireMfa.v, ipAllow = Fmt.lines(s.ipAllow.v),
-    restrictAccess = s.restrict.v, avatarSync = s.avatarSync.v, accessGroups = s.accessGroups.v.map(UUID.fromString),
+    restrictAccess = s.restrict.v, avatarSync = s.avatarSync.v, directoryUsers = s.dirUsers.v, directoryGroups = s.dirGroups.v,
+    accessGroups = s.accessGroups.v.map(UUID.fromString),
     mappings = s.mappings.v.map(_.toDto).filter(m => m.name.nonEmpty && m.expression.nonEmpty),
     oidc = Option.when(!saml)(OidcDto(s.clientId.v.trim, s.confidential.v, Fmt.lines(s.redirects.v), Fmt.lines(s.postLogout.v), s.grants.v,
       s.scopes.v.split("[\\s,]+").toList.filter(_.nonEmpty), s.consent.v, s.subMode.v, s.alg.v, s.accessTtl.v, s.idTtl.v, s.refreshTtl.v,
@@ -123,6 +125,9 @@ def resumeNotify(s: State, props: Props): Unit =
   Toasts.report(Api.post[AppNotifyStatusDto](s"/api/admin/apps/${props.id}/notify/resume")) { n =>
     s.notifyStatus := Some(n); Toasts.show("知らせを再開しました")
   }
+
+/** シークレットを使う OIDC のアプリか（サーバーから sruru の API を使える）. */
+def usesSecret(s: State) = computed { s.protocol.v != "saml" && s.confidential.v }
 
 def notifyList(s: State) = s.notifyStatus.mapC(_.toList)
 
@@ -221,6 +226,10 @@ val nameIdFormats = List(
           <label v-if="isSaml(s).mapC(!_)" class="check"><input type="checkbox" v-model="s.avatarSync"><span>アイコンを sruru と連携する</span></label>
         </div>
         <p v-if="s.avatarSync" class="muted small">このサービスで上げたアイコンを sruru のアイコンとして登録し、サービスに保存したアイコンの代わりに sruru のアイコンを出します。</p>
+        <div v-if="usesSecret(s)" class="field"><span>このサービスに公開する情報（サービスのサーバーが、共有の相手の候補などに使う）</span>
+          <label class="check"><input type="checkbox" v-model="s.dirUsers"><span>利用者を探せる<span class="hint">このサービスを使える人の名前・メールアドレス。外すと、このサービスに一度でもログインした人だけが候補になります</span></span></label>
+          <label class="check"><input type="checkbox" v-model="s.dirGroups"><span>グループの名前を探せる<span class="hint">sruru のすべてのグループの名前。外すと、ログインした人のグループだけが候補になります</span></span></label>
+        </div>
         <div v-if="s.restrict" class="group-list">
           <label v-for="gd in groupRows(s)" class="check" :style="GroupTree.indent(gd._2)">
             <input type="checkbox" :value="gd._1.id.toString" v-model="s.accessGroups"><span>{{ gd._1.name }}</span></label>
