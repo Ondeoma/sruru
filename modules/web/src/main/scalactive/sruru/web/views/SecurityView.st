@@ -306,7 +306,7 @@ def others(s: State) = s.sessions.mapC(_.exists(!_.current))
                 <td>{{ Fmt.browser(x.userAgent) }} <span v-if="x.current" class="badge accent">この端末</span><div class="muted small">{{ Fmt.amr(x.amr) }}</div></td>
                 <td class="small mono">{{ x.ip.getOrElse("") }}</td>
                 <td class="small nowrap">{{ Fmt.dateTime(x.createdAt) }}</td>
-                <td class="small nowrap">{{ Fmt.ago(x.lastSeenAt) }}</td>
+                <td class="small nowrap" :title="Fmt.dateTime(x.lastSeenAt)">{{ Fmt.ago(x.lastSeenAt) }}</td>
                 <td><button v-if="!x.current" class="ghost small" @click="endSession(s, x)">ログアウト</button></td>
               </tr>
             </tbody>
@@ -338,6 +338,11 @@ def others(s: State) = s.sessions.mapC(_.exists(!_.current))
         <div class="chips">
           <button v-for="o in Theme.options" :class='if (Theme.current.v == o._1) "chip active" else "chip"' @click="Theme.set(o._1)">{{ o._2 }}</button>
         </div>
+      </section>
+
+      <section class="panel">
+        <h2>日時の表示</h2>
+        <TimeSettings />
       </section>
 
       <section v-if="m.canDeleteSelf" class="panel">

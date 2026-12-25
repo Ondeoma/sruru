@@ -226,7 +226,7 @@ def isMe(props: Props): Boolean = Store.myId.exists(_.toString == props.id)
                 <td>{{ Fmt.browser(x.userAgent) }}<div class="muted small">{{ Fmt.amr(x.amr) }}</div></td>
                 <td class="small mono">{{ x.ip.getOrElse("") }}</td>
                 <td class="small nowrap">{{ Fmt.dateTime(x.createdAt) }}</td>
-                <td class="small nowrap">{{ Fmt.ago(x.lastSeenAt) }}</td>
+                <td class="small nowrap" :title="Fmt.dateTime(x.lastSeenAt)">{{ Fmt.ago(x.lastSeenAt) }}</td>
                 <td><button class="ghost small" @click="endSession(s, props, x)">ログアウト</button></td>
               </tr>
             </tbody>
