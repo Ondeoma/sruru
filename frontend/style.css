@@ -2,7 +2,7 @@
 :root {
   --bg: #ffffff;
   --fg: #1e293b;
-  --muted: #64748b;
+  --muted: #475569;
   --line: #e2e8f0;
   --side: #f8fafc;
   --hover: #f1f5f9;
@@ -21,40 +21,40 @@
 /* 手動の切り替え（data-theme）がなければ OS の設定に従う */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f172a;
+    --bg: #0b111f;
     --fg: #e2e8f0;
-    --muted: #94a3b8;
-    --line: #283548;
-    --side: #131d33;
-    --hover: #1e293b;
+    --muted: #b4c0d0;
+    --line: #263246;
+    --side: #0f1728;
+    --hover: #1a2436;
     --accent: #818cf8;
     --accent-weak: rgba(129, 140, 248, .16);
     --danger: #f87171;
     --ok: #4ade80;
     --warn: #fbbf24;
-    --card: #162038;
+    --card: #121a2d;
     --shadow: 0 4px 18px rgba(0, 0, 0, .45);
-    --surface: #1c273d;
-    --page-bg: #0b1222;
+    --surface: #172035;
+    --page-bg: #080d18;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f172a;
+  --bg: #0b111f;
   --fg: #e2e8f0;
-  --muted: #94a3b8;
-  --line: #283548;
-  --side: #131d33;
-  --hover: #1e293b;
+  --muted: #b4c0d0;
+  --line: #263246;
+  --side: #0f1728;
+  --hover: #1a2436;
   --accent: #818cf8;
   --accent-weak: rgba(129, 140, 248, .16);
   --danger: #f87171;
   --ok: #4ade80;
   --warn: #fbbf24;
-  --card: #162038;
+  --card: #121a2d;
   --shadow: 0 4px 18px rgba(0, 0, 0, .45);
-  --surface: #1c273d;
-  --page-bg: #0b1222;
+  --surface: #172035;
+  --page-bg: #080d18;
   color-scheme: dark;
 }
 
@@ -90,6 +90,8 @@ button, .btn {
 }
 button:hover, .btn:hover { background: var(--hover); text-decoration: none; }
 button:disabled { opacity: .5; cursor: default; }
+/* 入力欄の案内の字（既定の色は暗い地で読みにくい） */
+::placeholder { color: var(--muted); opacity: .85; }
 button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.primary:hover, .btn.primary:hover { filter: brightness(1.08); background: var(--accent); }
 button.danger, .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }

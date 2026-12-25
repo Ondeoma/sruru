@@ -104,7 +104,7 @@ def greeting = Store.me.mapC(_.map(m => s"${m.name} さん").getOrElse(""))
 .tile.dragging { opacity: .4; border-style: dashed; }
 .tile, .tile:hover { color: var(--fg); text-decoration: none; }
 .tile:hover { transform: translateY(-2px); box-shadow: var(--shadow); background: var(--card); }
-.tile.disabled { opacity: .55; cursor: default; }
+.tile.disabled { opacity: .8; cursor: default; }
 .nm { font-weight: 600; font-size: .95rem; }
 .desc { font-size: .78rem; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 720px) { .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .6rem; } }
