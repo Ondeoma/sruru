@@ -2,6 +2,8 @@
 # 開発用: API を一通り確かめる（scripts/dev-restart.sh で起動したサーバーに対して）。
 # 使い方: SETUP_TOKEN=<起動時のログのトークン> scripts/smoke.sh [URL]   （管理者がすでにいれば ADMIN_USER / ADMIN_PASS でログインする）
 set -euo pipefail
+# パイプで受けて探す. grep -q は途中で読むのをやめ、pipefail のもとで前のコマンドが書き込みに失敗することがあるので使わない
+has() { grep "$@" >/dev/null; }
 B=${1:-${BASE:-http://localhost:9100}}
 U=${ADMIN_USER:-admin}; P=${ADMIN_PASS:-Smoke-Test-Pass-2026}
 J=$(mktemp -d); trap 'rm -rf "$J"' EXIT
@@ -75,7 +77,7 @@ curl -sf -u "$SLUG:$SECRET" -X POST "$B/oauth2/revoke" -d "token=$AT" >/dev/null
 curl -sf -u "$SLUG:$SECRET" -X POST "$B/oauth2/introspect" -d "token=$AT" | jq -e '.active == false' >/dev/null && ok "失効"
 
 # ---- SAML
-curl -sf "$B/saml/metadata" | grep -q IDPSSODescriptor && ok "SAML のメタデータ"
+curl -sf "$B/saml/metadata" | has IDPSSODescriptor && ok "SAML のメタデータ"
 
 # ---- API トークン・SCIM・MCP
 TK=$(curl -sf -b "$C" "${H[@]}" -X POST "$B/api/me/tokens" -d '{"name":"smoke","scopes":["read","write","admin","scim"],"days":1}' | jq -r .token)
@@ -93,7 +95,7 @@ curl -sf -H "Authorization: Bearer $TK" "$B/scim/v2/Groups/$GID" | jq -e '.membe
 # ブランド: ロゴとグループのポリシーの上書き
 LOGO=$(printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' | base64 -d \
   | curl -sf -b "$C" -H 'X-Sruru: 1' -H 'Content-Type: image/png' --data-binary @- "$B/api/admin/logos" | jq -r .id)
-curl -sf -D - -o /dev/null "$B/brand-logos/$LOGO" | grep -qi 'sandbox' && [ "$(curl -sf "$B/brand-logos/$LOGO" | head -c 4 | xxd -p)" = 89504e47 ] \
+curl -sf -D - -o /dev/null "$B/brand-logos/$LOGO" | has -i 'sandbox' && [ "$(curl -sf "$B/brand-logos/$LOGO" | head -c 4 | xxd -p)" = 89504e47 ] \
   && ok "ロゴを上げて配信（画像のまま・CSP の sandbox つき）" || die "ロゴ: $LOGO"
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$C" -H 'X-Sruru: 1' -H 'Content-Type: image/svg+xml' --data '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' "$B/api/admin/logos")
 [ "$code" = 400 ] && ok "スクリプトを含む SVG は拒否" || die "SVG: $code"
@@ -127,7 +129,7 @@ DEEP=$(python3 -c 'import urllib.parse; print(urllib.parse.quote("("*100 + "user
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TK" "$B/scim/v2/Users?filter=$DEEP")
 [ "$code" = 400 ] && ok "SCIM: 深すぎるフィルターは 400" || die "深いフィルター: $code"
 # id_token_hint のない GET のログアウトは確認を挟む（ログインはそのまま）
-curl -sf -b "$C" "$B/oauth2/logout" | grep -q 'ログアウトしますか' && curl -sf -b "$C" "$B/api/me" >/dev/null && ok "ヒントのないログアウトは確認を挟む"
+curl -sf -b "$C" "$B/oauth2/logout" | has 'ログアウトしますか' && curl -sf -b "$C" "$B/api/me" >/dev/null && ok "ヒントのないログアウトは確認を挟む"
 
 
 # ---- 多要素認証（TOTP）とアカウントのロック
